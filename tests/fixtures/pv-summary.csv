@@ -1,0 +1,4 @@
+﻿# Keithley Master photovoltaic summary; schema=1
+# {"dataOrigin":"synthetic"}
+Parameter,Value,Unit
+Voc_signed,0.6,V

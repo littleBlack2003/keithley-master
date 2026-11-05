@@ -1,0 +1,60 @@
+name: Windows build and simulation tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: driver/build-requirements.txt
+      - name: Install Python test dependencies
+        run: python -m pip install -r driver/build-requirements.txt
+      - name: Test driver and photovoltaic calculations
+        run: |
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/PhotovoltaicChecks
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/WorkbenchChecks
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build bundled application
+        run: ./build.ps1
+      - name: Verify bundled simulation workflows
+        run: ./tests/verify-bundle.ps1 -VerificationFolder verification-ci
+      - name: Verify exported values independently
+        run: python tests/verify-pv-exports.py verification-ci/pv-2400 verification-ci/pv-2450 verification-ci/pv-2400-reversed verification-ci/pv-2450-reversed
+      - name: Build and verify portable ZIP
+        run: python tests/build-portable.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: KeithleyMaster-Windows-x64
+          path: KeithleyMaster-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../KeithleyMaster/ScanSettings.cs" Link="ScanSettings.cs"/>
+    <Compile Include="../../KeithleyMaster/MeasurementPoint.cs" Link="MeasurementPoint.cs"/>
+    <Compile Include="../../KeithleyMaster/PhotovoltaicAnalysis.cs" Link="PhotovoltaicAnalysis.cs"/>
+    <Compile Include="../../KeithleyMaster/WiringPolarity.cs" Link="WiringPolarity.cs"/>
+    <Compile Include="../../KeithleyMaster/MeasurementRun.cs" Link="MeasurementRun.cs"/>
+  </ItemGroup>
+</Project>

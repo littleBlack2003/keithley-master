@@ -1,0 +1,20 @@
+{
+  "model": "2400",
+  "address": "COM3",
+  "serial": {
+    "baudRate": 9600,
+    "dataBits": 8,
+    "parity": "N",
+    "stopBits": 1,
+    "flowControl": "none",
+    "terminator": "CR"
+  },
+  "settings": {
+    "startV": -0.05,
+    "stopV": 0.65,
+    "stepV": 0.01,
+    "complianceI": 0.001,
+    "delayMs": 100,
+    "polarity": "normal"
+  }
+}
