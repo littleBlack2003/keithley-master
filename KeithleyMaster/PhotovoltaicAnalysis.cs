@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 littleBlack2003
+// SPDX-License-Identifier: Apache-2.0
+
 namespace KeithleyMaster;
 
 public record PhotovoltaicParameters(double? AreaCm2 = null, double? IrradianceMwCm2 = null);

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 littleBlack2003
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Keithley Master
 
 **面向 Keithley 2400 / 2450 的 I–V 扫描与光伏分析工作台。**
@@ -8,7 +13,9 @@ An open-source Windows I–V and photovoltaic workbench for Keithley 2400/2450, 
 
 ![工作台界面（模拟数据）](docs/images/workbench.png)
 
-当前版本：**1.4.1** · Windows x64 · .NET 10 · Python 3.12 · [MIT](LICENSE)
+当前版本：**1.4.2** · Windows x64 · .NET 10 · Python 3.12 · [Apache-2.0](LICENSE)
+
+原作者：**[littleBlack2003](https://github.com/littleBlack2003)** · 署名及来源声明见 [NOTICE](NOTICE)。
 
 截图和 [测试样例](tests/fixtures/README.md) 均为模拟数据，不包含实验记录或真实仪器标识。
 
@@ -122,9 +129,11 @@ GitHub Actions 在 Windows 上执行构建与上述模拟验证，产物可从�
 
 ## 许可证与第三方组件
 
-项目自有源码和文档以 [MIT](LICENSE) 许可证发布。Python、.NET、PyVISA、PySerial 及打包工具保留各自许可证，见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+项目自有源码和文档以 [Apache License 2.0](LICENSE) 发布。再分发时须按许可证保留适用的版权与 [NOTICE 署名声明](NOTICE)。源码版权头和“帮助 → 关于”均保留原作者 `littleBlack2003`。
 
-**仓库与 CI 产物不包含 NI-VISA 安装介质、私有实测数据或通信日志。** 如需完整离线 USB 安装，按 [离线安装说明](docs/DEVELOPMENT.md#可选ni-visa-离线安装包) 准备原厂介质，并遵守相应许可。已有本地离线包不属于 MIT 授权的自有源码。
+1.4.1 已发布版本的 MIT 授权继续有效，本次变更不追溯撤回；Apache-2.0 也不要求衍生软件在主界面展示作者。详见 [许可与署名说明](docs/LICENSING.md)。Python、.NET、PyVISA、PySerial 及打包工具保留各自许可证，见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+
+**仓库与 CI 产物不包含 NI-VISA 安装介质、私有实测数据或通信日志。** 如需完整离线 USB 安装，按 [离线安装说明](docs/DEVELOPMENT.md#可选ni-visa-离线安装包) 准备原厂介质，并遵守相应许可。第三方安装介质不属于本项目开源许可的授权范围。
 
 ## 贡献与参考
 

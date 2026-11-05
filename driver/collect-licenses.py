@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 littleBlack2003
+# SPDX-License-Identifier: Apache-2.0
+
 """Copy installed runtime dependency licenses into the distribution."""
 from importlib import metadata
 from pathlib import Path

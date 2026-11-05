@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 littleBlack2003
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # 贡献说明
 
 欢迎通过 Issue 或 Pull Request 改进连接、采集、绘图、分析和文档。
@@ -15,4 +20,6 @@
 
 测试默认不得连接硬件或开启输出。真实设备验证需要操作者确认接线、仪器量程和器件允许条件；CI 只运行模拟测试。
 
-提交贡献表示你有权提交相应内容，并同意项目自有贡献按 MIT 许可证发布。
+复制或修改原有文件时，请保留适用的原作者版权与 NOTICE 署名声明，并按 Apache-2.0 标明修改。新增内容可以加入贡献者自己的版权署名，不应将原作者标成新增代码的作者。
+
+提交贡献表示你有权提交相应内容，并同意项目自有贡献按 Apache License 2.0 发布；这不表示转让你的版权。许可变更及历史版本说明见 [docs/LICENSING.md](docs/LICENSING.md)。

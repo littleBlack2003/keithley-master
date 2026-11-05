@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 littleBlack2003
+# SPDX-License-Identifier: Apache-2.0
+
 """RS-232 ASCII transport for a user-selected 2400 port. No port probing."""
 import re
 

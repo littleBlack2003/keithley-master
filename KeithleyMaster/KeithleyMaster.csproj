@@ -1,10 +1,19 @@
+<!--
+SPDX-FileCopyrightText: 2026 littleBlack2003
+SPDX-License-Identifier: Apache-2.0
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
-    <Version>1.4.1</Version>
+    <Version>1.4.2</Version>
+    <Authors>littleBlack2003</Authors>
+    <Copyright>Copyright (c) 2026 littleBlack2003</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/littleBlack2003/keithley-master</RepositoryUrl>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>

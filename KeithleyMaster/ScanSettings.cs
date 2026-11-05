@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 littleBlack2003
+// SPDX-License-Identifier: Apache-2.0
+
 namespace KeithleyMaster;
 
 public record ScanSettings(double startV, double stopV, double stepV, double complianceI, double delayMs, string runId,

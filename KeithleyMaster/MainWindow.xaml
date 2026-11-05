@@ -1,10 +1,15 @@
+<!--
+SPDX-FileCopyrightText: 2026 littleBlack2003
+SPDX-License-Identifier: Apache-2.0
+-->
+
 <Window x:Class="KeithleyMaster.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:KeithleyMaster" Title="Keithley Master" Width="1440" Height="980" MinWidth="1100" MinHeight="740" Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}" FontFamily="Microsoft YaHei UI" FontSize="12" Closing="WindowClosing">
  <Grid>
   <Grid.RowDefinitions><RowDefinition Height="23"/><RowDefinition Height="74"/><RowDefinition Height="*"/><RowDefinition Height="26"/></Grid.RowDefinitions>
   <Menu>
    <MenuItem Header="文件" Foreground="{StaticResource TextBrush}"><MenuItem Header="新建" InputGestureText="Ctrl+N" Click="NewTestClick"/><MenuItem Header="导入 CSV…" InputGestureText="Ctrl+O" Click="ImportClick"/><Separator/><MenuItem Header="导出数据…" Click="ExportClick"/><MenuItem Header="导出参数…" Click="ExportPvClick"/></MenuItem>
    <MenuItem Header="视图" Foreground="{StaticResource TextBrush}"><MenuItem Header="I–V" Click="ShowIvClick"/><MenuItem Header="P–V" Click="ShowPowerClick"/><MenuItem Header="日志" Click="ShowLogClick"/></MenuItem>
-   <MenuItem Header="帮助" Foreground="{StaticResource TextBrush}"><MenuItem Header="操作说明" Click="HelpClick"/></MenuItem>
+   <MenuItem Header="帮助" Foreground="{StaticResource TextBrush}"><MenuItem Header="操作说明" Click="HelpClick"/><Separator/><MenuItem Header="关于" Click="AboutClick"/></MenuItem>
   </Menu>
   <Border Grid.Row="1" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="0,0,0,1">
    <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#F4FAFC" Offset="0.62"/><GradientStop Color="#E9F4F6" Offset="1"/></LinearGradientBrush></Border.Background>

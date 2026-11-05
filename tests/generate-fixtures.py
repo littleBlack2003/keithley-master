@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 littleBlack2003
+# SPDX-License-Identifier: Apache-2.0
+
 """Generate deterministic synthetic CSVs; never opens an instrument connection."""
 import csv
 from datetime import datetime, timedelta, timezone

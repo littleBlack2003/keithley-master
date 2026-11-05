@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 littleBlack2003
+# SPDX-License-Identifier: Apache-2.0
+
 """Build and checksum every entry of the portable Windows package."""
 import hashlib
 import os

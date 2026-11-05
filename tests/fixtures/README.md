@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 littleBlack2003
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # 合成测试数据
 
 本目录由 `python tests/generate-fixtures.py` 生成，不来自真实仪器、器件或实验。

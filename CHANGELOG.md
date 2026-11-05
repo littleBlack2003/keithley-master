@@ -1,4 +1,16 @@
+<!--
+SPDX-FileCopyrightText: 2026 littleBlack2003
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # 更新记录
+
+## 1.4.2
+
+- 项目自有内容改为 Apache-2.0，增加 NOTICE、源码署名与许可历史说明。
+- 软件“帮助 → 关于”显示原作者署名，程序集包含作者及版权信息。
+- 分发包包含 NOTICE，并在 CI 中检查署名及许可文件。
+- 1.4.1 的历史 MIT 授权继续有效；第三方组件保留原许可。
 
 ## 1.4.1
 

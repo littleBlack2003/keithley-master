@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 littleBlack2003
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # 开发与打包
 
 ## 架构
@@ -22,7 +27,7 @@ pwsh -File ./build.ps1
 dotnet publish KeithleyMaster/KeithleyMaster.csproj -c Release -r win-x64 --self-contained true -o publish
 ```
 
-此命令不会重新打包 Python 或复制文档 / 许可证；最终分发请完整运行 `build.ps1`。
+此命令不会重新打包 Python 或复制文档 / 许可证；最终分发请完整运行 `build.ps1`，并保留 LICENSE、NOTICE 和第三方许可。
 
 ## 无硬件测试
 
@@ -80,4 +85,4 @@ pwsh -File tests/verify-installer.ps1
 
 ## 发布
 
-提交前执行测试，检查 `git diff --cached` 和待发布文件清单。不得提交 `verification*`、本地配置、真实 CSV / 通信日志或厂商介质。更新版本时同步 `KeithleyMaster.csproj`、`installer/setup.nsi`、README 和 CHANGELOG。公开二进制应由干净源码构建，并保留 `LICENSE`、`THIRD_PARTY_NOTICES.md` 和 `licenses`。
+提交前执行测试，检查 `git diff --cached` 和待发布文件清单。不得提交 `verification*`、本地配置、真实 CSV / 通信日志或厂商介质。更新版本时同步 `KeithleyMaster.csproj`、`installer/setup.nsi`、README 和 CHANGELOG。公开二进制应由干净源码构建，并保留 `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` 和 `licenses`。许可历史及署名保留规则见 [LICENSING.md](LICENSING.md)。

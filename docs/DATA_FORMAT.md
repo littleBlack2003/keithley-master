@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 littleBlack2003
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # CSV 数据格式
 
 所有数据文件使用 UTF-8 BOM，数值使用小数点。前两行是格式说明和 JSON 元数据，第三行起为标准 CSV 表头与数据。

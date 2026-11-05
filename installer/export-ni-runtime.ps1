@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 littleBlack2003
+# SPDX-License-Identifier: Apache-2.0
+
 $ErrorActionPreference = 'Stop'
 $taskNi = 'C:\Program Files\National Instruments\NI Package Manager'
 $env:PATH = $taskNi + ';' + $env:PATH

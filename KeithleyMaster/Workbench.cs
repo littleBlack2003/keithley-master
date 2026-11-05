@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 littleBlack2003
+// SPDX-License-Identifier: Apache-2.0
+
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
@@ -161,6 +164,9 @@ public partial class MainWindow
     private void ShowIvClick(object sender, RoutedEventArgs e) => PlotTabs.SelectedIndex = 0;
     private void ShowPowerClick(object sender, RoutedEventArgs e) { if (PowerTab.Visibility == Visibility.Visible) PlotTabs.SelectedIndex = 1; }
     private void ShowLogClick(object sender, RoutedEventArgs e) => WorkspaceTabs.SelectedIndex = 1;
+    private void AboutClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
+        $"Keithley Master {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\n\n© 2026 littleBlack2003\nApache License 2.0 · 详见 LICENSE / NOTICE\n\nhttps://github.com/littleBlack2003/keithley-master",
+        "关于 Keithley Master", MessageBoxButton.OK, MessageBoxImage.Information);
     private void HelpClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
         "1. 连接设置：选择型号、端口和通信参数，点击连接。\n2. 扫描设置：填写器件方向的电压范围和限流，选择正接或反接。\n3. 点击扫描；停止或结束后自动关闭并核验输出。\n4. 任务自动保存，勾选对比，点击查看或导出。\n5. 导入仅读取 CSV；左侧设置用于下一次扫描。\n6. J–V 需要面积；半对数显示电流幅值。\n7. 面积、光强未知可留空。悬停提示查看完整说明。",
         "Keithley Master · 操作说明", MessageBoxButton.OK, MessageBoxImage.Information);

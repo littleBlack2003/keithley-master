@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 littleBlack2003
+# SPDX-License-Identifier: Apache-2.0
+
 param([switch]$NoRestore)
 $ErrorActionPreference = 'Stop'
 $env:MSBuildEnableWorkloadResolver = 'false'
@@ -29,7 +32,7 @@ if ($NoRestore) { $taskRestoreArguments = @('--no-restore') }
 dotnet publish (Join-Path $PSScriptRoot 'KeithleyMaster/KeithleyMaster.csproj') -c Release -r win-x64 --self-contained true -o (Join-Path $PSScriptRoot 'publish') @taskRestoreArguments
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $PSScriptRoot 'publish/README.md') -Force
-foreach ($taskDocument in @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md', 'CHANGELOG.md')) {
+foreach ($taskDocument in @('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md', 'CHANGELOG.md')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $taskDocument) -Destination (Join-Path $PSScriptRoot ('publish/' + $taskDocument)) -Force
 }
 foreach ($taskDocumentDirectory in @('docs', 'examples', 'tests/fixtures')) {
@@ -39,6 +42,7 @@ foreach ($taskDocumentDirectory in @('docs', 'examples', 'tests/fixtures')) {
 }
 $taskLicenses = Join-Path $PSScriptRoot 'publish/licenses'
 New-Item -ItemType Directory -Path $taskLicenses -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses/MIT-1.4.1.txt') -Destination $taskLicenses -Force
 & $taskPython (Join-Path $PSScriptRoot 'driver/collect-licenses.py') $taskLicenses
 if ($LASTEXITCODE -ne 0) { throw 'Cannot collect bundled dependency licenses' }
 $taskPythonLicense = & $taskPython -c "import sys,pathlib; print(pathlib.Path(sys.base_prefix)/'LICENSE.txt')"

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 littleBlack2003
+# SPDX-License-Identifier: Apache-2.0
+
 """JSON-lines driver. One worker owns all VISA operations; stdin only signals cancellation."""
 import json
 import math

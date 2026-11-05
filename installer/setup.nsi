@@ -1,3 +1,6 @@
+; SPDX-FileCopyrightText: 2026 littleBlack2003
+; SPDX-License-Identifier: Apache-2.0
+
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -39,7 +42,7 @@ Section "Keithley Master 测量软件（必需）" SECAPP
 !ifndef VERIFY_BUILD
   SetRegView 64
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "DisplayName" "Keithley Master"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "DisplayVersion" "1.4.1"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "DisplayVersion" "1.4.2"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "NoModify" 1
