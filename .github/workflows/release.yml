@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 littleBlack2003
+# SPDX-License-Identifier: Apache-2.0
+
+name: Publish verified Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag with an existing draft
+        type: string
+        required: true
+        default: v1.4.2
+      target_sha:
+        description: Exact commit tested by Windows CI
+        type: string
+        required: true
+        default: 108416081a76029c7db8dcff86a527bcc0b87db8
+      workflow_run_id:
+        description: Successful Windows CI run containing the portable ZIP
+        type: string
+        required: true
+        default: '41965101628'
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_TARGET: ${{ inputs.target_sha }}
+      RELEASE_RUN: ${{ inputs.workflow_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.target_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Retrieve the exact tested application and prepare checksums
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, re, shutil, subprocess, xml.etree.ElementTree as ET, zipfile
+          from pathlib import Path
+          repo, tag, target, run_id = (os.environ[n] for n in ('GH_REPO','RELEASE_TAG','RELEASE_TARGET','RELEASE_RUN'))
+          assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag), 'Invalid version tag'
+          assert re.fullmatch(r'[0-9a-f]{40}', target) and run_id.isdigit(), 'Invalid provenance'
+          assert ET.parse('KeithleyMaster/KeithleyMaster.csproj').findtext('.//Version') == tag[1:], 'Version mismatch'
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/{path}']))
+          run = api(f'actions/runs/{run_id}')
+          assert run['status'] == 'completed' and run['conclusion'] == 'success', 'CI did not pass'
+          assert run['head_sha'] == target and run['path'] == '.github/workflows/ci.yml', 'Unexpected CI commit or workflow'
+          drafts = [r for r in api('releases?per_page=100') if r['tag_name'] == tag]
+          assert len(drafts) == 1 and drafts[0]['draft'] and drafts[0]['target_commitish'] == target, 'Expected matching draft release'
+          assert not drafts[0]['assets'], 'Draft already has assets; inspect before retrying'
+          artifacts = [a for a in api(f'actions/runs/{run_id}/artifacts')['artifacts'] if a['name'] == 'KeithleyMaster-Windows-x64' and not a['expired']]
+          assert len(artifacts) == 1, 'Expected one unexpired application artifact'
+          artifact = artifacts[0]
+          folder = Path('dist'); folder.mkdir()
+          outer = folder/'workflow-artifact.zip'
+          with outer.open('wb') as stream:
+              subprocess.run(['gh','api',f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"],stdout=stream,check=True)
+          with outer.open('rb') as stream:
+              assert 'sha256:' + hashlib.file_digest(stream,'sha256').hexdigest() == artifact['digest'], 'CI artifact digest mismatch'
+          package = folder/f'KeithleyMaster-{tag[1:]}-Windows-x64.zip'
+          with zipfile.ZipFile(outer) as archive:
+              assert archive.namelist() == ['KeithleyMaster-Windows-x64.zip'], 'Unexpected artifact contents'
+              with archive.open('KeithleyMaster-Windows-x64.zip') as source, package.open('wb') as destination:
+                  shutil.copyfileobj(source,destination)
+          with zipfile.ZipFile(package) as archive:
+              assert archive.testzip() is None, 'Damaged application ZIP'
+              names = set(archive.namelist())
+              for required in ('KeithleyMaster.exe','coreclr.dll','hostfxr.dll','PresentationFramework.dll','driver/keithley-driver.exe','NOTICE','LICENSE'):
+                  assert required in names, 'Missing runtime or notice: ' + required
+              assert any(n.endswith('python312.dll') for n in names), 'Missing Python runtime'
+              assert not any(n.lower().endswith('.nipkg') or 'ni-runtime-offline/' in n.lower() for n in names), 'Unexpected vendor media'
+          with package.open('rb') as stream:
+              checksum = hashlib.file_digest(stream,'sha256').hexdigest()
+          sums = folder/'SHA256SUMS.txt'
+          sums.write_text(f'{checksum}  {package.name}\n',encoding='ascii')
+          files = []
+          for path in (package,sums):
+              with path.open('rb') as stream:
+                  files.append({'name':path.name,'size':path.stat().st_size,'digest':'sha256:'+hashlib.file_digest(stream,'sha256').hexdigest()})
+          (folder/'verification.json').write_text(json.dumps({'release_id':drafts[0]['id'],'files':files}),encoding='utf-8')
+          print(f'Verified {tag}: commit {target}, CI run {run_id}, {package.stat().st_size} bytes, SHA256 {checksum}')
+          PY
+      - name: Verify original-author attribution and license files
+        run: python tests/verify-licensing.py --archive "dist/KeithleyMaster-${RELEASE_TAG#v}-Windows-x64.zip"
+      - name: Upload the application and SHA256 file to the draft
+        run: gh release upload "$RELEASE_TAG" "dist/KeithleyMaster-${RELEASE_TAG#v}-Windows-x64.zip" dist/SHA256SUMS.txt --repo "$GH_REPO"
+      - name: Verify uploaded assets before publication
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          expected = json.loads(Path('dist/verification.json').read_text())
+          release = json.loads(subprocess.check_output(['gh','api',f"repos/{os.environ['GH_REPO']}/releases/{expected['release_id']}"]))
+          assert release['draft'] and release['target_commitish'] == os.environ['RELEASE_TARGET']
+          assets = {a['name']: a for a in release['assets']}
+          assert set(assets) == {f['name'] for f in expected['files']}, 'Unexpected release assets'
+          for item in expected['files']:
+              asset = assets[item['name']]
+              assert asset['state'] == 'uploaded' and asset['size'] == item['size'] and asset['digest'] == item['digest'], 'Uploaded asset mismatch'
+          print('Both uploaded assets match their local SHA256 digests.')
+          PY
+      - name: Publish the verified release
+        run: gh release edit "$RELEASE_TAG" --repo "$GH_REPO" --draft=false --latest
+      - name: Confirm the published version and tag
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          repo,tag = os.environ['GH_REPO'],os.environ['RELEASE_TAG']
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/{path}']))
+          release = api(f'releases/tags/{tag}')
+          assert not release['draft'] and not release['prerelease'] and len(release['assets']) == 2
+          reference = api(f'git/ref/tags/{tag}')['object']
+          if reference['type'] == 'tag':
+              reference = api('git/tags/'+reference['sha'])['object']
+          assert reference['type'] == 'commit' and reference['sha'] == os.environ['RELEASE_TARGET']
+          print(release['html_url'])
+          PY

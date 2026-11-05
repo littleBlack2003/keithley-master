@@ -31,6 +31,10 @@ An open-source Windows I–V and photovoltaic workbench for Keithley 2400/2450, 
 
 ## 快速开始
 
+### 下载绿色版
+
+从 [正式 Release](https://github.com/littleBlack2003/keithley-master/releases/latest) 下载 `KeithleyMaster-版本号-Windows-x64.zip`，完整解压后运行 `KeithleyMaster.exe`；同页提供 SHA256 校验文件。应用运行库已内置，NI-VISA / USBTMC 和 USB 转串口等系统硬件驱动需按下文另行准备。
+
 ### 从源码构建
 
 构建环境：Windows x64、PowerShell 7、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)、[Python 3.12 x64](https://www.python.org/downloads/)。首次构建需要联网下载依赖。

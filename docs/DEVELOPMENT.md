@@ -86,3 +86,5 @@ pwsh -File tests/verify-installer.ps1
 ## 发布
 
 提交前执行测试，检查 `git diff --cached` 和待发布文件清单。不得提交 `verification*`、本地配置、真实 CSV / 通信日志或厂商介质。更新版本时同步 `KeithleyMaster.csproj`、`installer/setup.nsi`、README 和 CHANGELOG。公开二进制应由干净源码构建，并保留 `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` 和 `licenses`。许可历史及署名保留规则见 [LICENSING.md](LICENSING.md)。
+
+正式 Release 使用 `.github/workflows/release.yml` 手动发布：先创建带发布说明的草稿，目标设为通过 Windows CI 的完整提交 SHA，再输入标签、目标提交和成功 CI 的运行 ID。工作流从该 CI 直接取得原始绿色包，核验产物摘要、版本、运行库和署名文件，上传 ZIP 与 SHA256SUMS.txt，检查上传摘要后发布为 Latest。不会重新编译二进制或加入第三方系统驱动介质。
