@@ -11,6 +11,7 @@ var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../
 var fixtures = Path.Combine(root, "tests/fixtures");
 var normal = MeasurementCsv.Read(Path.Combine(fixtures, "pv-normal.csv"));
 var reversed = MeasurementCsv.Read(Path.Combine(fixtures, "pv-reversed.csv"));
+Assert(!normal.Settings.fourWire && !reversed.Settings.fourWire, "Legacy CSV must default to local sense"); passed++;
 Assert(normal.PointCount == 141 && normal.Sign == 1 && normal.Analysis?.MppCaptured == true, "Normal synthetic data import failed"); passed++;
 Assert(reversed.PointCount == 141 && reversed.Sign == -1 && reversed.Analysis?.DetectedPolarity == "reversed", "Reverse synthetic data import failed"); passed++;
 Assert(normal.Analysis?.EfficiencyPercent == null && reversed.Analysis?.JscMaCm2 == null, "Unknown inputs were invented"); passed++;

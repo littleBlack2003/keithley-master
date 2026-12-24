@@ -53,6 +53,9 @@ foreach ($taskCase in @('2400', '2450', '2400-reversed', '2450-reversed')) {
     Write-Output $taskPvResult
 }
 
+$taskHistory = Join-Path $taskVerification 'workbench/session-history'
+New-Item -ItemType Directory -Path $taskHistory -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $taskRoot 'tests/fixtures/pv-normal.csv') -Destination (Join-Path $taskHistory 'prior-session.csv') -Force
 $taskWorkbenchInfo = [Diagnostics.ProcessStartInfo]::new((Join-Path $taskPublish 'KeithleyMaster.exe'))
 $taskWorkbenchInfo.UseShellExecute = $false
 $taskWorkbenchInfo.CreateNoWindow = $true
@@ -61,6 +64,7 @@ $taskWorkbenchInfo.ArgumentList.Add((Join-Path $taskVerification 'workbench'))
 $taskWorkbenchInfo.Environment['PATH'] = Join-Path $env:SystemRoot 'System32'
 $taskWorkbenchInfo.Environment['DOTNET_ROOT'] = Join-Path $taskVerification 'no-system-dotnet'
 $taskWorkbenchInfo.Environment['DOTNET_MULTILEVEL_LOOKUP'] = '0'
+$taskWorkbenchInfo.Environment['KEITHLEY_MASTER_DATA_DIR'] = $taskHistory
 $taskWorkbenchInfo.Environment.Remove('PYTHONHOME') | Out-Null
 $taskWorkbenchInfo.Environment.Remove('PYTHONPATH') | Out-Null
 $taskWorkbenchStarted = Get-Date

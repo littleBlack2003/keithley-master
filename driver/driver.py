@@ -13,7 +13,7 @@ import threading
 import time
 from decimal import Decimal
 import uuid
-from instrument_profiles import PROFILES, Simulator2400, simulated_solar_cell
+from instrument_profiles import PROFILES, Simulator2400, needs_readback, simulated_readback
 from serial_transport import SerialTransport, list_ports, serial_settings
 
 
@@ -28,6 +28,8 @@ def output_is_off(value):
 
 
 def voltages(settings):
+    if not isinstance(settings.get('fourWire', False), bool):
+        raise ValueError('fourWire 必须为布尔值')
     polarity = settings.get('polarity', 'normal')
     if polarity not in ('normal', 'reversed'):
         raise ValueError('接线极性须为 normal 或 reversed')
@@ -63,11 +65,13 @@ class Simulator:
         self.voltage = 0.0
         self.limit = 0.1
         self.photovoltaic = False
+        self.readback = self.four_wire = False
         self.last_sample = None
         self.wiring_sign = 1
     def write(self, command):
-        if command == 'reset()': self.photovoltaic = False; self.last_sample = None
-        if command == 'smu.source.readback = smu.ON': self.photovoltaic = True
+        if command == 'reset()': self.readback = self.four_wire = False; self.last_sample = None
+        if command == 'smu.source.readback = smu.ON': self.readback = True
+        if command.startswith('smu.measure.sense = '): self.four_wire = command.endswith('smu.SENSE_4WIRE')
         if 'source.output' in command:
             self.output = command.endswith('smu.ON')
         if command.startswith('smu.source.level ='):
@@ -78,12 +82,13 @@ class Simulator:
         if command == '*IDN?': return self.idn
         if command == '*LANG?': return 'TSP'
         if command == 'print(smu.source.output)': return 'smu.ON' if self.output else 'smu.OFF'
+        if command.startswith('print(smu.measure.sense == '):
+            return '1' if self.four_wire == ('smu.SENSE_4WIRE' in command) else '0'
         if command == 'print(eventlog.getcount(eventlog.SEV_ERROR))': return '0'
         if command == 'print(smu.measure.read())':
-            if self.photovoltaic:
+            if self.readback:
                 if not self.output: raise RuntimeError('2450 输出尚未开启')
-                v, i, limited = simulated_solar_cell(self.wiring_sign * self.voltage, self.limit)
-                self.last_sample = self.wiring_sign * v, self.wiring_sign * i, limited
+                self.last_sample = simulated_readback(self)
                 return str(self.last_sample[1])
             return str(max(-self.limit, min(self.limit, 0.02 * (self.voltage - 0.65))))
         if command == 'print(defbuffer1.sourcevalues[defbuffer1.endindex])': return str(self.last_sample[0])
@@ -235,13 +240,18 @@ class Engine:
             if not self.instrument or self.fault:
                 raise RuntimeError('请先连接仪器；故障后须重新连接')
             i = self.instrument
+            readback = needs_readback(settings)
             if isinstance(i, (Simulator, Simulator2400)):
+                i.photovoltaic = settings.get('photovoltaic', False)
                 i.wiring_sign = -1 if settings.get('simulatedDevicePolarity') == 'reversed' else 1
             self.off()
             for command in self.profile.configuration(settings):
                 if cancel.is_set(): break
                 i.write(command)
                 self.check_errors('配置 ' + command)
+            if not cancel.is_set():
+                self.profile.verify_sense(i, settings.get('fourWire', False))
+                self.check_errors('核对感测模式')
             for voltage in sweep:
                 if cancel.is_set(): break
                 i.write(self.profile.voltage_command(voltage))
@@ -249,7 +259,7 @@ class Engine:
                 self.check_errors('设置输出电压')
                 if cancel.wait(float(settings['delayMs']) / 1000): break
                 try:
-                    measured_voltage, current, compliance, status = self.profile.sample(i, voltage, settings.get('photovoltaic', False))
+                    measured_voltage, current, compliance, status = self.profile.sample(i, voltage, readback)
                 except ValueError as exc:
                     self.check_errors('读取电压/电流')
                     raise RuntimeError('仪器未返回有效电压/电流读数：' + str(exc)) from exc
@@ -260,7 +270,7 @@ class Engine:
                 self.emit({'type': 'point', 'runId': run_id, 'voltage': measured_voltage,
                            'current': current, 'timestamp': time.time() * 1000, 'compliance': compliance,
                            'status': status, 'sourceVoltage': voltage,
-                           'voltageKind': 'measured' if settings.get('photovoltaic') else 'source_setpoint'})
+                           'voltageKind': 'measured' if readback else 'source_setpoint'})
         except Exception as exc:
             error = str(exc)
         finally:
@@ -342,7 +352,7 @@ def main():
 
     thread = threading.Thread(target=worker, daemon=False)
     thread.start()
-    emit({'type': 'ready', 'protocol': 1})
+    emit({'type': 'ready', 'protocol': 1, 'supportsFourWire': True})
     for line in sys.stdin:
         cmd = {}
         try:

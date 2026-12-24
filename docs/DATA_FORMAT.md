@@ -28,13 +28,14 @@ TimestampUTC,Elapsed_s,Voltage_V,Current_A,...
 | DeviceVoltage_V / DeviceCurrent_A | 按本次正反接设置归一后的器件坐标 |
 | DeviceCurrentDensity_mA_cm2 | 器件坐标的电流密度，未知面积时为空 |
 
-普通 I–V 使用 schema=2，包含前四列，电压为源设定值。光伏模式使用 schema=3，包含附加列，电压为实测值。查看元数据的 `voltageKind`，不要将源设定值误认为电压回读。
+普通 I–V 使用 schema=2。两线模式包含前四列，电压为源设定值。四线模式的 Voltage_V 为实测电压，另附 Compliance、SourceVoltage_V 和 Status。光伏模式使用 schema=3，两线和四线均记录实测电压。元数据 `voltageKind` 区分 `measured` 与 `source_setpoint`。
 
 ## 元数据
 
 - `name`、`identity`、`model`、`address`、`serial`：任务名、仪器标识与连接参数。
 - `mode`：`simulation` 或 `hardware`。
 - `settings`：不可变的本次扫描快照，含 `runId`、`polarity`、电压、步长、限流和延时。
+- `settings.fourWire` 为布尔值，true 表示四线远端感测，false 或旧文件中缺省表示两线。ZIP 汇总表中显示“测量模式”，光伏参数表中记录 `SenseMode`。
 - `outcome`：`completed`、`cancelled` 或 `fault`。
 - `outputOff`：是否已完成关闭输出查询核验。
 - `deviceCoordinateSign`：正接为 `1`，反接为 `−1`；器件 V/I 均乘此系数。

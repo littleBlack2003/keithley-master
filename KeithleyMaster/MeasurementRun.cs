@@ -29,10 +29,12 @@ public sealed class MeasurementRun : INotifyPropertyChanged
     public PhotovoltaicParameters Parameters { get; set; } = new();
     public PhotovoltaicResult? Analysis { get; set; }
     public string FilePath { get; set; } = "";
+    public bool BackupSaved { get; set; }
     public int PointCount => Points.Count;
     public int Sign => WiringPolarity.Sign(Settings.polarity);
     public string Subtitle => $"{Model} · {(Mode == "simulation" ? "模拟" : "真机")} · {WiringPolarity.Name(Settings.polarity)} · {PointCount} 点 · {Status}";
-    public string TaskSummary => $"{Status} · {PointCount} 点" + (Mode == "simulation" ? " · 模拟" : "");
+    public string SenseMode => Settings.fourWire ? "四线" : "两线";
+    public string TaskSummary => $"{Status} · {SenseMode} · {PointCount} 点" + (Mode == "simulation" ? " · 模拟" : "");
     public string Status => Outcome switch { "completed" => "完成", "cancelled" => "已停止", "fault" => "故障", _ => Outcome };
     private static string F(double? number, double scale = 1) => number is { } v ? (Math.Abs(v) * scale).ToString("0.######", CultureInfo.InvariantCulture) : "—";
     public string IscMilliAmps => F(Analysis?.IscAmpsSigned, 1000);

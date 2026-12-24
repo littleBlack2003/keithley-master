@@ -13,7 +13,7 @@ An open-source Windows I–V and photovoltaic workbench for Keithley 2400/2450, 
 
 ![工作台界面（模拟数据）](docs/images/workbench.png)
 
-当前版本：**1.4.2** · Windows x64 · .NET 10 · Python 3.12 · [Apache-2.0](LICENSE)
+当前版本：**1.4.5** · Windows x64 · .NET 10 · Python 3.12 · [Apache-2.0](LICENSE)
 
 原作者：**[littleBlack2003](https://github.com/littleBlack2003)** · 署名及来源声明见 [NOTICE](NOTICE)。
 
@@ -76,10 +76,14 @@ pwsh -File ./build.ps1
 勾选“光伏分析”后，扫描需覆盖 **0 V 和电流零点**。面积以 cm²、光强以 mW/cm² 输入；未知时留空，软件不会默认假定 1 SUN。扫描参数应由器件规格决定，测试样例不是通用的真机推荐值。
 
 - 任务列表：勾选叠加曲线，点击查看数据。新扫描保留历史任务。
-- 结果表：修改任务名、按数值排序，导出所选任务的数据或参数。
+- 结果表：修改任务名、按数值排序，点击任务查看数据或导出其光伏参数。
+- “导出勾选”按任务列表或结果表中的复选框导出，与高亮行无关。勾选一项保存为 CSV，多项打包为 ZIP，包含所勾选的原始 CSV 和汇总表。
+- “导出全部”将工作区的所有任务打包为 ZIP。完成或停止扫描后即可导出，保存后可继续测量。
 - “更新参数”：将填写的面积、光强显式应用于当前任务。
 - `Ctrl+N` 新建，`Ctrl+O` 导入。导入支持本软件原始 CSV，不接受仅含参数的汇总文件。
-- 任务自动保存至 `%LOCALAPPDATA%\KeithleyMaster\measurements`，启动时恢复最近 20 条。
+- 每次正常启动都从空白工作区开始。退出时如有任务，可选择“导出全部并退出”“清除并退出”或“取消”。
+- 全部导出的 ZIP 包含 `Results.csv` 汇总和每项任务的原始 CSV，包括未勾选、已导入和提前停止的测量。解压后可用 Ctrl+O 多选原始 CSV 重新导入。取消保存或导出失败时，工作区保持打开。
+- “清除并退出”只清空工作区，保留 `%LOCALAPPDATA%\KeithleyMaster\measurements` 中的自动备份和已导出的文件。
 - 通信日志位于 `%LOCALAPPDATA%\KeithleyMaster\logs`。分享前请检查设备地址、序列号和样品信息。
 
 ### 计算约定
@@ -93,7 +97,13 @@ pwsh -File ./build.ps1
 | Jsc | `1000 × abs(Isc) / 面积`，单位 mA/cm² |
 | 效率 | `100 × Pmax / (面积 × 光强 / 1000)` |
 
-参数卡显示 Voc、Isc、Vmp、Imp 的幅值。CSV 保留源表原始符号、器件方向坐标、扫描条件、限流状态和结果有效性说明。光伏模式读取实测 V/I；普通 I–V 模式的电压列使用源设定值。详见 [数据格式](docs/DATA_FORMAT.md)。
+参数卡显示 Voc、Isc、Vmp、Imp 的幅值。CSV 保留源表原始符号和扫描条件。光伏和四线模式读取实测 V/I，普通两线 I–V 的电压列使用源设定值。详见 [数据格式](docs/DATA_FORMAT.md)。
+
+### 两线与四线测量
+
+在“扫描设置 → 测量模式”选择两线法（默认）或四线法（Kelvin）。2400 和 2450 的普通 I–V 与光伏扫描均支持。接线极性独立设置。
+
+关闭输出后再接线。四线时将 FORCE HI 和 SENSE HI 分别引到器件同一端，FORCE LO 和 SENSE LO 分别引到另一端。感测线应在器件端接触，不能悬空。软件在输出前核对仪器的感测模式，无法借此判断引线是否已接好。参阅 [2400 手册](https://download.tek.com/manual/2400S-900-01_K-Sep2011_User.pdf#page=54) 和 [2450 手册](https://download.tek.com/manual/2450-901-01_D_May_2015_Ref.pdf#page=117)。
 
 扫描未完成、缺少零点、接线极性不符、往返扫描、发电区限流或缺少状态时，FF / 效率可能不可用。Pmax 是采样峰值，精度受步长、噪声和光照稳定性影响。本项目不提供校准、光源控制、MPPT 或标准认证功能。
 

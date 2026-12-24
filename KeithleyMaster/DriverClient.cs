@@ -18,6 +18,7 @@ public sealed class DriverClient : IAsyncDisposable
     public event Action<JsonElement>? Message;
     public event Action<string>? Failed;
     public bool IsAlive => process is { HasExited: false };
+    public bool SupportsFourWire { get; private set; }
 
     public async Task LaunchAsync()
     {
@@ -55,7 +56,11 @@ public sealed class DriverClient : IAsyncDisposable
                 using var doc = JsonDocument.Parse(line);
                 var message = doc.RootElement.Clone();
                 var type = message.GetProperty("type").GetString();
-                if (type == "ready") ready.TrySetResult();
+                if (type == "ready")
+                {
+                    SupportsFourWire = message.TryGetProperty("supportsFourWire", out var support) && support.ValueKind == JsonValueKind.True;
+                    ready.TrySetResult();
+                }
                 else if (type == "response")
                 {
                     var id = message.GetProperty("id").GetString();

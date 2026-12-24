@@ -51,7 +51,7 @@ public partial class MainWindow : Window
                     else await SmokeAsync(folder);
                 }
                 catch (Exception ex) { Directory.CreateDirectory(folder); File.WriteAllText(Path.Combine(folder, "result.txt"), "FAIL: " + ex); }
-                finally { if (!App.KeepTestWindow) Close(); }
+                finally { if (!App.KeepTestWindow) CloseUnattended(); }
             };
         else if (App.PvConfigurationPath != null)
             Loaded += (_, _) =>
@@ -92,7 +92,7 @@ public partial class MainWindow : Window
         DiscoverButton.IsEnabled = (!connected || mode == "simulation") && !scanning && !operating;
         StartButton.IsEnabled = connected && !scanning && !operating;
         StopButton.IsEnabled = scanning && !operating;
-        ExportButton.IsEnabled = Plot.Points.Count > 0 && !scanning && !operating;
+        ExportAllButton.IsEnabled = runs.Count > 0 && !scanning && !operating;
         ExportPvButton.IsEnabled = snapshot?.photovoltaic == true && photovoltaicResult != null && !scanning && !operating;
         PhotovoltaicBox.IsEnabled = !scanning && !operating;
         WiringBox.IsEnabled = !scanning && !operating;
@@ -133,7 +133,6 @@ public partial class MainWindow : Window
         PhotovoltaicInputs.Visibility = pv ? Visibility.Visible : Visibility.Collapsed;
         PhotovoltaicResults.Visibility = PowerTab.Visibility = FocusBox.Visibility = ExportPvButton.Visibility = pv ? Visibility.Visible : Visibility.Collapsed;
         PlotTitle.Text = pv ? "光伏曲线" : "实时曲线";
-        ExportButton.Content = "导出数据";
         if (pv && snapshot?.photovoltaic != true)
         {
             VocText.Text = IscText.Text = PmaxText.Text = VmpText.Text = ImpText.Text = FfText.Text = JscText.Text = "—";
@@ -221,7 +220,7 @@ public partial class MainWindow : Window
             client.Message += msg => Dispatcher.InvokeAsync(() => { if (ReferenceEquals(client, driver)) Receive(msg); });
             client.Failed += error => Dispatcher.InvokeAsync(() =>
             {
-                if (closing || !ReferenceEquals(client, driver)) return;
+                if (allowClose || !ReferenceEquals(client, driver)) return;
                 connected = false;
                 if (scanning)
                 {
@@ -345,7 +344,10 @@ public partial class MainWindow : Window
     private async Task StartAsync()
     {
         var candidate = new ScanSettings(Number(StartBox), Number(EndBox), Number(StepBox), Number(LimitBox), Number(DelayBox), Guid.NewGuid().ToString("N"),
-            PhotovoltaicBox.IsChecked == true, Choice(WiringBox), mode == "simulation" ? Choice(WiringBox) : null);
+            PhotovoltaicBox.IsChecked == true, Choice(WiringBox), mode == "simulation" ? Choice(WiringBox) : null,
+            fourWire: Choice(SenseBox) switch { "2wire" => false, "4wire" => true, _ => throw new ArgumentException("请选择测量模式") });
+        if (candidate.fourWire && driver?.SupportsFourWire != true)
+            throw new InvalidOperationException("当前驱动不支持四线法，请使用随新版软件提供的完整驱动。");
         if (candidate.stepV <= 0 || candidate.startV == candidate.stopV || Math.Abs(candidate.startV) > 200 || Math.Abs(candidate.stopV) > 200 ||
             candidate.complianceI <= 0 || candidate.complianceI > 1 || candidate.delayMs < 0 || candidate.delayMs > 60000 ||
             Math.Ceiling(Math.Abs(candidate.stopV - candidate.startV) / candidate.stepV) + 1 > 20000)
@@ -354,13 +356,13 @@ public partial class MainWindow : Window
         var parameters = candidate.photovoltaic ? ReadPhotovoltaicParameters() : new PhotovoltaicParameters();
         BeginWorkbenchRun(); photovoltaicParameters = parameters;
         snapshot = candidate; runIdentity = identity; runAddress = address; runMode = mode; runModel = connectedModel; runSerial = connectionSerial;
-        runMeasuredVoltage = candidate.photovoltaic; runOutputOff = false; photovoltaicResult = null;
+        runMeasuredVoltage = candidate.photovoltaic || candidate.fourWire; runOutputOff = false; photovoltaicResult = null;
         Plot.Analysis = PowerPlot.Analysis = null;
         Plot.Points.Clear(); Plot.InvalidateVisual(); PowerPlot.InvalidateVisual(); CountText.Text = "0 点";
         outcome = "running"; finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         scanning = true; StateText.Text = "正在扫描";
         UpdatePhotovoltaic(); PhotovoltaicVisibility();
-        try { await driver!.SendAsync("start", snapshot); Log($"扫描开始（{WiringPolarity.Name(snapshot.polarity)}）：器件 {snapshot.startV} → {snapshot.stopV} V；源表 {RunSign * snapshot.startV} → {RunSign * snapshot.stopV} V；限流 {snapshot.complianceI:G5} A"); }
+        try { await driver!.SendAsync("start", snapshot); Log($"扫描开始（{(snapshot.fourWire ? "四线" : "两线")} · {WiringPolarity.Name(snapshot.polarity)}）：器件 {snapshot.startV} → {snapshot.stopV} V；源表 {RunSign * snapshot.startV} → {RunSign * snapshot.stopV} V；限流 {snapshot.complianceI:G5} A"); }
         catch
         {
             scanning = false; outcome = "start_failed";
@@ -408,51 +410,52 @@ public partial class MainWindow : Window
             Controls(); finished?.TrySetResult();
         }
     }
-    private object RunMetadata() => new
+    private object RunMetadata() => RunMetadata(selectedRun ?? throw new InvalidOperationException("未选择测量任务"));
+    private static object RunMetadata(MeasurementRun run) => new
     {
-        name = runName, identity = runIdentity, model = runModel, transport = runModel == "2400" ? "rs232" : "visa", serial = runSerial,
-        address = runAddress, mode = runMode, outcome, outputOff = runOutputOff, settings = snapshot,
-        voltageKind = runMeasuredVoltage ? "measured" : "source_setpoint",
-        voltageSettingsCoordinates = "device", deviceCoordinateSign = RunSign,
-        smuSweep = snapshot == null ? null : new { startV = RunSign * snapshot.startV, stopV = RunSign * snapshot.stopV },
-        photovoltaic = snapshot?.photovoltaic == true ? new { algorithm = "bounded-linear-crossings-sampled-mpp-v1",
-            powerConvention = "Pout_W = -Voltage_V * Current_A", parameters = photovoltaicParameters, result = photovoltaicResult } : null
+        name = run.Name, identity = run.Identity, model = run.Model, transport = run.Model == "2400" ? "rs232" : "visa", serial = run.Serial,
+        address = run.Address, mode = run.Mode, outcome = run.Outcome, outputOff = run.OutputOff, settings = run.Settings,
+        voltageKind = run.MeasuredVoltage ? "measured" : "source_setpoint",
+        voltageSettingsCoordinates = "device", deviceCoordinateSign = run.Sign,
+        smuSweep = new { startV = run.Sign * run.Settings.startV, stopV = run.Sign * run.Settings.stopV },
+        photovoltaic = run.Settings.photovoltaic ? new { algorithm = "bounded-linear-crossings-sampled-mpp-v1",
+            powerConvention = "Pout_W = -Voltage_V * Current_A", parameters = run.Parameters, result = run.Analysis } : null
     };
-    public void ExportCsv(string path)
+    private static void WriteRunCsv(TextWriter writer, MeasurementRun run)
     {
-        if (snapshot == null || Plot.Points.Count == 0) throw new InvalidOperationException("没有可导出的数据");
+        writer.WriteLine("# Keithley Master WPF; schema=" + (run.Settings.photovoltaic ? "3" : "2"));
+        writer.WriteLine("# " + JsonSerializer.Serialize(RunMetadata(run)));
+        var extra = run.Settings.photovoltaic
+            ? ",OutputPower_W,CurrentDensity_mA_cm2,Compliance,SourceVoltage_V,Status,DeviceVoltage_V,DeviceCurrent_A,DeviceCurrentDensity_mA_cm2"
+            : run.Settings.fourWire ? ",Compliance,SourceVoltage_V,Status" : "";
+        writer.WriteLine("TimestampUTC,Elapsed_s,Voltage_V,Current_A" + extra);
+        var first = run.Points[0].Timestamp;
+        foreach (var p in run.Points)
+        {
+            var columns = new List<string> { DateTimeOffset.FromUnixTimeMilliseconds((long)p.Timestamp).ToString("O"),
+                Numeric((p.Timestamp - first) / 1000), Numeric(p.Voltage), Numeric(p.Current) };
+            if (run.Settings.photovoltaic) columns.AddRange([Numeric(-p.Voltage * p.Current),
+                Numeric(run.Parameters.AreaCm2 is { } area ? p.Current * 1000 / area : null)]);
+            if (run.Settings.photovoltaic || run.Settings.fourWire) columns.AddRange([
+                p.Compliance is { } limited ? limited ? "1" : "0" : "", Numeric(p.SourceVoltage), p.Status?.ToString(CultureInfo.InvariantCulture) ?? ""]);
+            if (run.Settings.photovoltaic) columns.AddRange([
+                Numeric(run.Sign * p.Voltage), Numeric(run.Sign * p.Current),
+                Numeric(run.Parameters.AreaCm2 is { } deviceArea ? run.Sign * p.Current * 1000 / deviceArea : null)]);
+            writer.WriteLine(string.Join(',', columns));
+        }
+    }
+    public void ExportCsv(string path) => ExportCsv(path, selectedRun ?? throw new InvalidOperationException("没有可导出的数据"));
+    private static void ExportCsv(string path, MeasurementRun run)
+    {
+        if (run.PointCount == 0) throw new InvalidOperationException("没有可导出的数据");
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(true)))
-            {
-                writer.WriteLine("# Keithley Master WPF; schema=" + (snapshot.photovoltaic ? "3" : "2"));
-                writer.WriteLine("# " + JsonSerializer.Serialize(RunMetadata()));
-                writer.WriteLine("TimestampUTC,Elapsed_s,Voltage_V,Current_A" + (snapshot.photovoltaic ? ",OutputPower_W,CurrentDensity_mA_cm2,Compliance,SourceVoltage_V,Status,DeviceVoltage_V,DeviceCurrent_A,DeviceCurrentDensity_mA_cm2" : ""));
-                var first = Plot.Points[0].Timestamp;
-                foreach (var p in Plot.Points)
-                {
-                    var columns = new List<string> { DateTimeOffset.FromUnixTimeMilliseconds((long)p.Timestamp).ToString("O"),
-                        Numeric((p.Timestamp - first) / 1000), Numeric(p.Voltage), Numeric(p.Current) };
-                    if (snapshot.photovoltaic) columns.AddRange([Numeric(-p.Voltage * p.Current),
-                        Numeric(photovoltaicParameters.AreaCm2 is { } area ? p.Current * 1000 / area : null),
-                        p.Compliance is { } limited ? limited ? "1" : "0" : "", Numeric(p.SourceVoltage), p.Status?.ToString(CultureInfo.InvariantCulture) ?? "",
-                        Numeric(RunSign * p.Voltage), Numeric(RunSign * p.Current),
-                        Numeric(photovoltaicParameters.AreaCm2 is { } deviceArea ? RunSign * p.Current * 1000 / deviceArea : null)]);
-                    writer.WriteLine(string.Join(',', columns));
-                }
-            }
+                WriteRunCsv(writer, run);
             File.Move(temporary, path, true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
-    }
-    private void ExportClick(object sender, RoutedEventArgs e)
-    {
-        if (scanning || operating || snapshot == null || Plot.Points.Count == 0) return;
-        var dialog = new SaveFileDialog { Filter = "CSV 数据|*.csv", FileName = $"{(snapshot?.photovoltaic == true ? "PV" : "IV")}_{DateTime.Now:yyyyMMdd_HHmmss}.csv" };
-        if (dialog.ShowDialog(this) != true) return;
-        try { ExportCsv(dialog.FileName); Log("已导出：" + dialog.FileName); }
-        catch (Exception ex) { Log("导出失败：" + ex.Message); }
     }
     private static string Numeric(double? value) => value is { } number && double.IsFinite(number) ? number.ToString("G17", CultureInfo.InvariantCulture) : "";
     public void ExportPhotovoltaicSummary(string path)
@@ -474,6 +477,7 @@ public partial class MainWindow : Window
                     ("Area",photovoltaicParameters.AreaCm2,"cm2"), ("Irradiance",photovoltaicParameters.IrradianceMwCm2,"mW/cm2") })
                     writer.WriteLine($"{row.Name},{Numeric(row.Value)},{row.Unit}");
                 writer.WriteLine($"WiringPolarity,{snapshot.polarity},"); writer.WriteLine($"DetectedPolarity,{p.DetectedPolarity},");
+                writer.WriteLine($"SenseMode,{(snapshot.fourWire ? "4-wire" : "2-wire")},");
                 writer.WriteLine($"Voc_device,{Numeric(RunSign * p.VocVoltsSigned)},V"); writer.WriteLine($"Isc_device,{Numeric(RunSign * p.IscAmpsSigned)},A");
                 writer.WriteLine($"Vmp_device,{Numeric(RunSign * p.VmpVoltsSigned)},V"); writer.WriteLine($"Imp_device,{Numeric(RunSign * p.ImpAmpsSigned)},A");
                 writer.WriteLine($"PointCount,{p.PointCount},");
@@ -492,15 +496,74 @@ public partial class MainWindow : Window
         try { ExportPhotovoltaicSummary(dialog.FileName); Log("已导出光伏结果：" + dialog.FileName); }
         catch (Exception ex) { Log("导出失败：" + ex.Message); }
     }
+    private bool unattendedExit;
+    private void CloseUnattended()
+    {
+        unattendedExit = true;
+        Close();
+    }
+
     private async void WindowClosing(object? sender, CancelEventArgs e)
     {
         if (allowClose) return;
         e.Cancel = true;
         if (closing) return;
-        closing = true; operating = true; Controls();
-        try { if (driver != null) await driver.DisposeAsync(); }
+        if (operating && !unattendedExit)
+        {
+            MessageBox.Show(this, "正在与仪器通信，请稍后再退出。", "Keithley Master");
+            return;
+        }
+        closing = true;
+        var exitConfirmed = false;
+        try
+        {
+            if (scanning && !unattendedExit)
+            {
+                if (MessageBox.Show(this, "停止扫描并处理已采集的数据？", "正在测量",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                if (scanning) await StopForExitAsync();
+            }
+            if (!unattendedExit && runs.Count > 0)
+            {
+                CommitResultEdits();
+                var dialog = new ExitDialog(runs.Count, runs.Count(r => !r.BackupSaved)) { Owner = this };
+                if (dialog.ShowDialog() != true) return;
+                if (dialog.ExportRequested && !await ExportSessionAsync()) return;
+            }
+            exitConfirmed = true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "退出已取消，工作区已保留。\n" + ex.Message, "Keithley Master", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        finally { if (!exitConfirmed) closing = false; }
+        operating = true; Controls();
+        IsEnabled = false;
+        var client = driver;
+        driver = null;
+        try { if (client != null) await client.DisposeAsync(); }
         catch (Exception ex) { MessageBox.Show(this, "驱动退出异常，无法确认仪器输出已关闭。请检查仪器。\n" + ex.Message, "输出状态未知"); }
         finally { allowClose = true; _ = Dispatcher.BeginInvoke(new Action(Close)); }
+    }
+
+    private async Task StopForExitAsync()
+    {
+        IsEnabled = false;
+        StateText.Text = "正在停止 · 等待关闭输出";
+        try
+        {
+            await driver!.SendAsync("stop");
+            await finished!.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            if (!runOutputOff) throw new IOException("无法确认输出已关闭，请检查仪器。");
+        }
+        catch
+        {
+            connected = false;
+            StateText.Text = "停止异常 · 请检查仪器输出";
+            throw;
+        }
+        finally { IsEnabled = true; Controls(); }
     }
     public async Task SmokeAsync(string folder)
     {
@@ -513,6 +576,17 @@ public partial class MainWindow : Window
         await finished!.Task.WaitAsync(TimeSpan.FromSeconds(15));
         if (Plot.Points.Count != 10 || outcome != "completed") throw new Exception("扫描点数或状态错误");
         ExportCsv(Path.Combine(folder, "complete.csv"));
+        SenseBox.SelectedValue = "4wire";
+        await Execute(StartAsync);
+        await finished!.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        if (outcome != "completed" || !runOutputOff || !runMeasuredVoltage || snapshot?.fourWire != true)
+            throw new Exception("四线 I–V 回读或关闭输出失败");
+        var fourWirePath = Path.Combine(folder, "four-wire.csv");
+        ExportCsv(fourWirePath);
+        var restored = MeasurementCsv.Read(fourWirePath);
+        if (!restored.Settings.fourWire || !restored.MeasuredVoltage || restored.Points.Any(p => p.SourceVoltage == null || p.Compliance == null))
+            throw new Exception("四线 I–V 导入丢失模式或源设定值");
+        SenseBox.SelectedValue = "2wire";
         UpdateLayout();
         var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
         bitmap.Render(this);
@@ -597,6 +671,7 @@ public partial class MainWindow : Window
         }
         var settings = root.GetProperty("settings");
         WiringBox.SelectedValue = settings.TryGetProperty("polarity", out var wiring) ? wiring.GetString() : "normal";
+        SenseBox.SelectedValue = settings.TryGetProperty("fourWire", out var sense) && sense.GetBoolean() ? "4wire" : "2wire";
         StartBox.Text = settings.GetProperty("startV").ToString(); EndBox.Text = settings.GetProperty("stopV").ToString();
         StepBox.Text = settings.GetProperty("stepV").ToString(); LimitBox.Text = settings.GetProperty("complianceI").ToString();
         DelayBox.Text = settings.GetProperty("delayMs").ToString();

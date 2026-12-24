@@ -22,6 +22,43 @@ SETTINGS = dict(startV=-0.1, stopV=0.8, stepV=0.1, complianceI=0.1, delayMs=0, r
 
 
 class DriverTests(unittest.TestCase):
+    def test_switch_sense_per_scan_and_read_actual_voltage(self):
+        for model in ('2400', '2450'):
+            events = []
+            engine = driver.Engine(events.append)
+            engine.connect('', True, model)
+            for four_wire, pv in [(True, False), (False, False), (True, True), (False, True)]:
+                with self.subTest(model=model, four_wire=four_wire, pv=pv):
+                    events.clear()
+                    settings = dict(SETTINGS, complianceI=0.001, fourWire=four_wire, photovoltaic=pv)
+                    engine.scan(settings, threading.Event(), 'test')
+                    self.assertIsNone(events[-1]['error'])
+                    self.assertTrue(events[-1]['outputOff'])
+                    self.assertEqual(engine.instrument.four_wire, four_wire)
+                    self.assertEqual(events[0]['voltageKind'], 'measured' if pv or four_wire else 'source_setpoint')
+                    if four_wire and not pv:
+                        self.assertTrue(events[0]['compliance'])
+                        self.assertAlmostEqual(events[0]['voltage'], 0.6)
+                        self.assertAlmostEqual(events[0]['sourceVoltage'], -0.1)
+
+    def test_sense_mismatch_blocks_output(self):
+        for model in ('2400', '2450'):
+            events = []
+            engine = driver.Engine(events.append)
+            engine.connect('', True, model)
+            instrument = engine.instrument
+            query = instrument.query
+            def wrong_sense(command):
+                if command == ':SYST:RSEN?' or command.startswith('print(smu.measure.sense == '): return '0'
+                return query(command)
+            with patch.object(instrument, 'query', wrong_sense), patch.object(instrument, 'write', wraps=instrument.write) as write:
+                engine.scan(dict(SETTINGS, fourWire=True), threading.Event(), 'test')
+                self.assertNotIn((engine.profile.on_command,), [c.args for c in write.call_args_list])
+                self.assertIn('感测模式', events[-1]['error'])
+                self.assertTrue(events[-1]['outputOff'])
+        for bad in ('false', '4', 1, None):
+            with self.assertRaises(ValueError): driver.voltages(dict(SETTINGS, fourWire=bad))
+
     def test_configuration_error_prevents_enabling_output(self):
         events = []
         class BadConfiguration(driver.Simulator):

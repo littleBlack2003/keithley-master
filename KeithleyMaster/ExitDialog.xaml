@@ -1,0 +1,25 @@
+<!--
+SPDX-FileCopyrightText: 2026 littleBlack2003
+SPDX-License-Identifier: Apache-2.0
+-->
+<Window x:Class="KeithleyMaster.ExitDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="退出 Keithley Master" WindowStartupLocation="CenterOwner"
+        Width="466" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="{StaticResource PanelBrush}" Foreground="{StaticResource TextBrush}"
+        FontFamily="Microsoft YaHei UI" FontSize="13">
+    <StackPanel Margin="24,22">
+        <TextBlock x:Name="Heading" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Margin="0,12,0,5" Text="导出包含结果汇总和每项任务的原始 CSV。"/>
+        <TextBlock Foreground="{StaticResource MutedBrush}" Text="清除仅清空工作区，保留自动备份。下次启动时工作区为空。"/>
+        <TextBlock x:Name="Warning" Visibility="Collapsed" Margin="0,10,0,0"
+                   TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+            <Button Content="取消" MinWidth="72" IsCancel="True"/>
+            <Button Content="清除并退出" Margin="10,0" Padding="14,8" Click="ClearClick"/>
+            <Button Content="导出全部并退出" Style="{StaticResource PrimaryButton}"
+                    Padding="14,8" IsDefault="True" Click="ExportClick"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

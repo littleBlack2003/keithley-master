@@ -33,9 +33,6 @@ public partial class MainWindow
         InputBindings.Add(new KeyBinding(ApplicationCommands.Open, Key.O, ModifierKeys.Control));
         Loaded += async (_, _) =>
         {
-            if (Directory.Exists(HistoryDirectory))
-                foreach (var file in new DirectoryInfo(HistoryDirectory).GetFiles("*.csv").OrderByDescending(f => f.LastWriteTimeUtc).Take(20).Reverse())
-                    try { AddImportedRun(MeasurementCsv.Read(file.FullName), false); } catch (Exception ex) { Log("跳过历史数据：" + file.Name + "；" + ex.Message); }
             foreach (var file in App.ReviewCsvPaths)
                 try { AddImportedRun(MeasurementCsv.Read(file), true); } catch (Exception ex) { Log("导入失败：" + ex.Message); }
             UpdateWorkbenchStatus();
@@ -48,7 +45,7 @@ public partial class MainWindow
                     SaveWindowImage(snapshotFile);
                 }
                 catch (Exception ex) { Log("界面快照保存失败：" + ex.Message); }
-                if (App.CloseAfterPreview) Close();
+                if (App.CloseAfterPreview) CloseUnattended();
             }
         };
     }
@@ -88,13 +85,14 @@ public partial class MainWindow
     private void SaveCurrentArchive()
     {
         if (snapshot == null || selectedRun == null || scanning) return;
+        selectedRun.BackupSaved = false;
         try
         {
             Directory.CreateDirectory(HistoryDirectory);
             // Use a digest-like identifier as a filename, never a user-entered sample name.
             var fileId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(snapshot.runId)))[..24];
             var path = Path.Combine(HistoryDirectory, "Run_" + fileId + ".csv");
-            ExportCsv(path); selectedRun.FilePath = path;
+            ExportCsv(path); selectedRun.FilePath = path; selectedRun.BackupSaved = true;
         }
         catch (Exception ex) { Log("自动保存未完成，请手动导出：" + ex.Message); }
     }
@@ -168,7 +166,7 @@ public partial class MainWindow
         $"Keithley Master {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\n\n© 2026 littleBlack2003\nApache License 2.0 · 详见 LICENSE / NOTICE\n\nhttps://github.com/littleBlack2003/keithley-master",
         "关于 Keithley Master", MessageBoxButton.OK, MessageBoxImage.Information);
     private void HelpClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
-        "1. 连接设置：选择型号、端口和通信参数，点击连接。\n2. 扫描设置：填写器件方向的电压范围和限流，选择正接或反接。\n3. 点击扫描；停止或结束后自动关闭并核验输出。\n4. 任务自动保存，勾选对比，点击查看或导出。\n5. 导入仅读取 CSV；左侧设置用于下一次扫描。\n6. J–V 需要面积；半对数显示电流幅值。\n7. 面积、光强未知可留空。悬停提示查看完整说明。",
+        "1. 连接设置：选择型号、端口和通信参数，点击连接。\n2. 扫描设置：填写器件方向的电压范围和限流，选择正接或反接。\n3. 点击扫描；停止或结束后自动关闭并核验输出。\n4. 任务自动备份，退出可导出全部或清除工作区。下次启动为空，可手动导入备份。\n5. 导入仅读取 CSV；左侧设置用于下一次扫描。\n6. J–V 需要面积；半对数显示电流幅值。\n7. 面积、光强未知可留空。悬停提示查看完整说明。",
         "Keithley Master · 操作说明", MessageBoxButton.OK, MessageBoxImage.Information);
     private void PlotTabChanged(object sender, SelectionChangedEventArgs e) { if (uiReady && e.Source == PlotTabs) RefreshCurveSeries(); }
     private void PlotOptionChanged(object sender, RoutedEventArgs e)
@@ -206,6 +204,7 @@ public partial class MainWindow
     {
         if (!uiReady) return;
         NewTestButton.IsEnabled = ImportButton.IsEnabled = TaskList.IsEnabled = ResultsGrid.IsEnabled = !scanning && !operating;
+        ExportCheckedButton.IsEnabled = !scanning && !operating && runs.Any(r => r.IsVisible);
         HistoryCountText.Text = $"{runs.Count} 项";
         EmptyResultsText.Visibility = runs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DeviceSummaryText.Text = connected ? $"{connectedModel} · {(mode == "simulation" ? "模拟" : address)}" : "未连接";
@@ -221,7 +220,8 @@ public partial class MainWindow
         TestNameBox.Text = "Sample A · 正接";
         StartBox.Text = "-0.05"; EndBox.Text = "0.65"; StepBox.Text = "0.01"; LimitBox.Text = "0.001"; DelayBox.Text = "1";
         var previousCount = runs.Count;
-        foreach (var prior in runs) prior.IsVisible = false;
+        if (previousCount != 0 || snapshot != null || Plot.CurveCount != 0 || ExportAllButton.IsEnabled)
+            throw new Exception("启动时载入了上次的任务或结果");
         await Execute(ConnectAsync);
         if (!connected || mode != "simulation") throw new Exception("工作台模拟连接失败");
         await Execute(StartAsync); await finished!.Task.WaitAsync(TimeSpan.FromSeconds(20));
@@ -231,14 +231,17 @@ public partial class MainWindow
         ExportCsv(Path.Combine(folder, "run-a.csv"));
         var firstExport = File.ReadAllText(Path.Combine(folder, "run-a.csv"));
 
-        TestNameBox.Text = "Sample B · 反接"; WiringBox.SelectedValue = "reversed";
+        TestNameBox.Text = "Sample B · 反接"; WiringBox.SelectedValue = "reversed"; SenseBox.SelectedValue = "4wire";
         await Execute(StartAsync); await finished!.Task.WaitAsync(TimeSpan.FromSeconds(20));
         var second = selectedRun ?? throw new Exception("第二条任务未选中");
+        if (first.Settings.fourWire || !second.Settings.fourWire || !second.MeasuredVoltage)
+            throw new Exception("两线 / 四线测量模式记录错误");
         if (runs.Count != previousCount + 2 || second == first || second.Analysis?.DetectedPolarity != "reversed" || first.Analysis?.DetectedPolarity != "normal")
             throw new Exception("连续测量或接线极性记录错误");
         if (!first.Points.SequenceEqual(firstData)) throw new Exception("新扫描修改了历史原始点");
         ExportCsv(Path.Combine(folder, "run-b.csv"));
         TaskList.SelectedItem = first;
+        if (Choice(SenseBox) != "4wire" || snapshot?.fourWire != false) throw new Exception("历史任务改变了下次测量模式");
         if (snapshot?.runId != first.Settings.runId || ResultsGrid.SelectedItem != first || !connected || mode != "simulation" || Choice(WiringBox) != "reversed")
             throw new Exception("任务选择污染了仪器连接或下一次扫描设置");
         ExportCsv(Path.Combine(folder, "review-a.csv"));
@@ -265,12 +268,58 @@ public partial class MainWindow
         NewTestClick(this, new());
         if (snapshot != null || Plot.Points.Count != 0 || runs.Count != previousCount + 2 || !connected) throw new Exception("新建测试清除了历史记录或连接");
         DelayBox.Text = "100"; StepBox.Text = "0.001";
-        await Execute(StartAsync); await Task.Delay(250); await driver!.SendAsync("stop"); await finished!.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await Execute(StartAsync);
+        if (ExportAllButton.IsEnabled || ExportCheckedButton.IsEnabled) throw new Exception("扫描中不应允许导出");
+        await Task.Delay(250); await StopForExitAsync();
         if (outcome != "cancelled" || !runOutputOff || runs.Count != previousCount + 3 || selectedRun?.Analysis?.EfficiencyPercent != null)
             throw new Exception("工作台停止或部分任务保存失败");
         ExportCsv(Path.Combine(folder, "cancelled.csv"));
         if (Directory.GetFiles(HistoryDirectory, "*.csv").Length < 3) throw new Exception("自动保存未完成");
-        await driver.SendAsync("disconnect"); connected = false;
-        File.WriteAllText(Path.Combine(folder, "result.txt"), "PASS: workbench layout; independent run history; multi-curve selection; frozen exports and connection settings; J-V/log/P-V views; CSV import; automatic backup; cancellation and output OFF verification.");
+        first.IsVisible = false;
+        var stopped = runs[0];
+        stopped.IsVisible = false;
+        var single = Path.Combine(folder, "checked.csv");
+        await ExportSessionToAsync(single, RunsToExport(checkedOnly: true), singleCsv: true);
+        if (MeasurementCsv.Read(single).Settings.runId != second.Settings.runId || selectedRun != stopped)
+            throw new Exception("单项导出误用了高亮行而非勾选项");
+        runs[1].IsVisible = false;
+        if (ExportCheckedButton.IsEnabled || !ExportAllButton.IsEnabled || RunsToExport(true).Length != 0)
+            throw new Exception("取消全部勾选后导出范围有误");
+        runs[1].IsVisible = stopped.IsVisible = true;
+        NewTestClick(this, new());
+        var archive = Path.Combine(folder, "session.zip");
+        if (!ExportAllButton.IsEnabled || !ExportCheckedButton.IsEnabled) throw new Exception("新建后仍应允许导出已有任务");
+        var visible = runs.Where(r => r.IsVisible).ToArray();
+        var subset = Path.Combine(folder, "checked.zip");
+        await ExportSessionToAsync(subset, RunsToExport(checkedOnly: true));
+        using (var zip = System.IO.Compression.ZipFile.OpenRead(subset))
+        {
+            using var summary = new StreamReader(zip.GetEntry("Results.csv")!.Open());
+            var rows = summary.ReadToEnd();
+            if (zip.Entries.Count != 3 || rows.Contains(first.Name) || !rows.Contains(second.Name) || !rows.Contains(stopped.Name))
+                throw new Exception("勾选导出未正确筛选汇总和原始数据");
+        }
+        await ExportSessionToAsync(archive, RunsToExport(checkedOnly: false));
+        if (!IsEnabled || !ExportAllButton.IsEnabled || !connected || selectedRun != null ||
+            runs.Count != 3 || !visible.SequenceEqual(runs.Where(r => r.IsVisible)))
+            throw new Exception("导出全部改变了工作区或连接状态");
+        using (var zip = System.IO.Compression.ZipFile.OpenRead(archive))
+        {
+            if (zip.Entries.Count != 4 || zip.GetEntry("Results.csv") == null) throw new Exception("批量导出缺少原始数据或汇总");
+            foreach (var entry in zip.Entries.Where(e => e.Name.EndsWith("_PV.csv")))
+            {
+                var file = Path.Combine(folder, entry.Name);
+                using (var input = entry.Open())
+                using (var output = File.Create(file)) input.CopyTo(output);
+                var saved = MeasurementCsv.Read(file);
+                var original = runs.Reverse().ElementAt(int.Parse(entry.Name[..3]) - 1);
+                if (saved.Settings != original.Settings || saved.Name != original.Name || saved.Outcome != original.Outcome ||
+                    saved.Parameters != original.Parameters || !saved.Points.SequenceEqual(
+                        original.Points.Select(p => p with { Timestamp = (long)p.Timestamp })))
+                    throw new Exception("批量导出未保留各任务的原始数据与参数");
+            }
+        }
+        await driver!.SendAsync("disconnect"); connected = false;
+        File.WriteAllText(Path.Combine(folder, "result.txt"), "PASS: empty startup; independent runs; J-V/log/P-V; CSV import; backup; stop on exit; output OFF; ZIP round trip including hidden and partial runs.");
     }
 }
