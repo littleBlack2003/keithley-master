@@ -94,10 +94,10 @@ public partial class MainWindow
                     rows.Add(string.Join(',', filename, CsvText(run.Name), Numeric(run.IscMilliAmpsValue),
                         Numeric(run.VocVoltsValue), Numeric(run.PmaxMilliWattsValue), Numeric(run.ImpMilliAmpsValue),
                         Numeric(run.VmpVoltsValue), Numeric(run.FillFactorValue), Numeric(run.EfficiencyValue),
-                        Numeric(run.JscValue), run.PointCount, CsvText(run.Subtitle), run.OutputOff, run.SenseMode));
+                        Numeric(run.JscValue), run.PointCount, CsvText(run.Subtitle), run.OutputOff, run.SenseMode, CsvText(run.Model), run.Channel));
                 }
                 using var summary = new StreamWriter(zip.CreateEntry("Results.csv").Open(), new UTF8Encoding(true));
-                summary.WriteLine("原始文件,样品,Isc (mA),Voc (V),Pmax (mW),Imp (mA),Vmp (V),FF (%),效率 (%),Jsc (mA/cm²),点数,状态 / 来源,输出关闭已确认,测量模式");
+                summary.WriteLine("原始文件,样品,Isc (mA),Voc (V),Pmax (mW),Imp (mA),Vmp (V),FF (%),效率 (%),Jsc (mA/cm²),点数,状态 / 来源,输出关闭已确认,测量模式,型号,通道");
                 foreach (var row in rows) summary.WriteLine(row);
             }
             File.Move(temporary, path, true);

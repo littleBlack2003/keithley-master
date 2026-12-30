@@ -21,7 +21,10 @@ public sealed class MeasurementRun : INotifyPropertyChanged
     public string Identity { get; init; } = "";
     public string Address { get; init; } = "";
     public string Model { get; init; } = "2450";
-    public string Mode { get; init; } = "simulation";
+    public int Channel { get; init; } = 1;
+    // Only imported CSV files can have a non-hardware origin. Never relabel them as measurements.
+    public string Mode { get; init; } = "hardware";
+    private string Origin => Mode switch { "hardware" => "真机", "simulation" => "历史模拟数据", _ => "来源未知" };
     public SerialSettings? Serial { get; init; }
     public string Outcome { get; init; } = "completed";
     public bool OutputOff { get; init; }
@@ -32,9 +35,12 @@ public sealed class MeasurementRun : INotifyPropertyChanged
     public bool BackupSaved { get; set; }
     public int PointCount => Points.Count;
     public int Sign => WiringPolarity.Sign(Settings.polarity);
-    public string Subtitle => $"{Model} · {(Mode == "simulation" ? "模拟" : "真机")} · {WiringPolarity.Name(Settings.polarity)} · {PointCount} 点 · {Status}";
+    public static string DeviceName(string model, int channel) => model is "2400" or "2450" ? model :
+        model.StartsWith("26", StringComparison.Ordinal) ? $"{model} · {(channel == 2 ? "B" : "A")}" : $"{model} · CH{channel}";
+    public string Subtitle => $"{DeviceName(Model, Channel)} · {Origin} · {WiringPolarity.Name(Settings.polarity)} · {PointCount} 点 · {Status}";
     public string SenseMode => Settings.fourWire ? "四线" : "两线";
-    public string TaskSummary => $"{Status} · {SenseMode} · {PointCount} 点" + (Mode == "simulation" ? " · 模拟" : "");
+    public string TaskSummary => (Model is "2400" or "2450" ? "" : DeviceName(Model, Channel) + " · ") +
+        (Mode == "hardware" ? "" : Origin + " · ") + $"{Status} · {SenseMode} · {PointCount} 点";
     public string Status => Outcome switch { "completed" => "完成", "cancelled" => "已停止", "fault" => "故障", _ => Outcome };
     private static string F(double? number, double scale = 1) => number is { } v ? (Math.Abs(v) * scale).ToString("0.######", CultureInfo.InvariantCulture) : "—";
     public string IscMilliAmps => F(Analysis?.IscAmpsSigned, 1000);
@@ -111,10 +117,12 @@ public static class MeasurementCsv
         }
         if (points.Count == 0) throw new InvalidDataException("CSV 中没有采样点");
         string Text(string key, string fallback = "") => root.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String ? item.GetString() ?? fallback : fallback;
+        var channel = root.TryGetProperty("channel", out var ch) ? ch.GetInt32() : 1;
+        if (channel is not (1 or 2)) throw new InvalidDataException("无效的测量通道");
         var run = new MeasurementRun
         {
             Name = Text("name", $"{(settings.photovoltaic ? "PV" : "IV")} · {DateTimeOffset.FromUnixTimeMilliseconds((long)points[0].Timestamp).LocalDateTime:MM/dd HH:mm:ss} · {WiringPolarity.Name(settings.polarity)}"), Settings = settings, Points = points.ToArray(),
-            Identity = Text("identity"), Address = Text("address"), Model = Text("model", "2450"), Mode = Text("mode", "hardware"),
+            Identity = Text("identity"), Address = Text("address"), Model = Text("model", "2450"), Channel = channel, Mode = Text("mode", "unknown"),
             Outcome = Text("outcome", "imported"), OutputOff = root.TryGetProperty("outputOff", out var off) && off.ValueKind == JsonValueKind.True,
             MeasuredVoltage = Text("voltageKind") == "measured", Parameters = parameters, FilePath = Path.GetFullPath(path),
             Serial = root.TryGetProperty("serial", out var serial) && serial.ValueKind == JsonValueKind.Object ? serial.Deserialize<SerialSettings>(options) : null

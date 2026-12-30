@@ -20,7 +20,7 @@ public partial class MainWindow
     private bool changingSelection, refreshingPlot;
     private string runName = "", runColor = CurveColors[0];
     private string HistoryDirectory => Environment.GetEnvironmentVariable("KEITHLEY_MASTER_DATA_DIR") ??
-        ((App.SmokeFolder ?? App.SerialSmokeFolder ?? App.PvTestFolder ?? App.UsbTestFolder ?? App.SerialConnectFolder ?? App.RealMeasureTestFolder ?? App.WorkbenchTestFolder) is { } test
+        (App.DiagnosticFolder is { } test
             ? Path.Combine(test, "session-history")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KeithleyMaster", "measurements"));
 
@@ -64,7 +64,7 @@ public partial class MainWindow
         var run = new MeasurementRun
         {
             Name = runName, ColorHex = runColor, Settings = snapshot, Points = Plot.Points.ToArray(), Identity = runIdentity,
-            Address = runAddress, Model = runModel, Mode = runMode, Serial = runSerial, Outcome = outcome,
+            Address = runAddress, Model = runModel, Channel = runChannel, Serial = runSerial, Outcome = outcome,
             OutputOff = runOutputOff, MeasuredVoltage = runMeasuredVoltage, Parameters = photovoltaicParameters, Analysis = photovoltaicResult
         };
         AddRun(run); selectedRun = run;
@@ -108,7 +108,7 @@ public partial class MainWindow
     {
         selectedRun = run;
         changingSelection = true; TaskList.SelectedItem = ResultsGrid.SelectedItem = run; changingSelection = false;
-        snapshot = run.Settings; runIdentity = run.Identity; runAddress = run.Address; runModel = run.Model; runMode = run.Mode; runSerial = run.Serial;
+        snapshot = run.Settings; runIdentity = run.Identity; runAddress = run.Address; runModel = run.Model; runChannel = run.Channel; runSerial = run.Serial;
         runName = run.Name; runColor = run.ColorHex; outcome = run.Outcome; runOutputOff = run.OutputOff; runMeasuredVoltage = run.MeasuredVoltage;
         photovoltaicParameters = run.Parameters; photovoltaicResult = run.Analysis;
         Plot.Points = run.Points.ToList(); PowerPlot.Points = Plot.Points;
@@ -155,7 +155,7 @@ public partial class MainWindow
         changingSelection = true; TaskList.SelectedItem = ResultsGrid.SelectedItem = null; changingSelection = false;
         Plot.Points = []; PowerPlot.Points = Plot.Points; Plot.Analysis = PowerPlot.Analysis = null;
         TestNameBox.Text = $"样品 {runs.Count + 1:00}"; CountText.Text = "0 点";
-        LatestText.Text = "设置参数后点击“扫描”";
+        LatestText.Text = connected ? "设置参数后点击“扫描”" : "请先连接仪器，或导入 CSV 查看已有数据";
         SettingsTabs.SelectedIndex = 0; TestNameBox.Focus(); TestNameBox.SelectAll();
         Controls(); RefreshCurveSeries();
     }
@@ -166,7 +166,7 @@ public partial class MainWindow
         $"Keithley Master {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\n\n© 2026 littleBlack2003\nApache License 2.0 · 详见 LICENSE / NOTICE\n\nhttps://github.com/littleBlack2003/keithley-master",
         "关于 Keithley Master", MessageBoxButton.OK, MessageBoxImage.Information);
     private void HelpClick(object sender, RoutedEventArgs e) => MessageBox.Show(this,
-        "1. 连接设置：选择型号、端口和通信参数，点击连接。\n2. 扫描设置：填写器件方向的电压范围和限流，选择正接或反接。\n3. 点击扫描；停止或结束后自动关闭并核验输出。\n4. 任务自动备份，退出可导出全部或清除工作区。下次启动为空，可手动导入备份。\n5. 导入仅读取 CSV；左侧设置用于下一次扫描。\n6. J–V 需要面积；半对数显示电流幅值。\n7. 面积、光强未知可留空。悬停提示查看完整说明。",
+        "1. 连接设置：选择型号、通道和地址。双通道仪器请先关闭另一通道，本软件仅控制和核验所选通道。\n2. 扫描设置：填写器件方向的电压范围和限流，选择正接或反接。\n3. 点击扫描；停止或结束后自动关闭并核验输出。\n4. 任务自动备份，退出可导出全部或清除工作区。下次启动为空，可手动导入备份。\n5. 导入仅读取 CSV；左侧设置用于下一次扫描。\n6. J–V 需要面积；半对数显示电流幅值。\n7. 面积、光强未知可留空。悬停提示查看完整说明。",
         "Keithley Master · 操作说明", MessageBoxButton.OK, MessageBoxImage.Information);
     private void PlotTabChanged(object sender, SelectionChangedEventArgs e) { if (uiReady && e.Source == PlotTabs) RefreshCurveSeries(); }
     private void PlotOptionChanged(object sender, RoutedEventArgs e)
@@ -207,42 +207,44 @@ public partial class MainWindow
         ExportCheckedButton.IsEnabled = !scanning && !operating && runs.Any(r => r.IsVisible);
         HistoryCountText.Text = $"{runs.Count} 项";
         EmptyResultsText.Visibility = runs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        DeviceSummaryText.Text = connected ? $"{connectedModel} · {(mode == "simulation" ? "模拟" : address)}" : "未连接";
+        DeviceSummaryText.Text = connected ? $"{ConnectedDevice} · {address}" : "未连接";
         ConnectionLamp.Fill = connected ? (Brush)FindResource("AccentBrush") : Brushes.SlateGray;
         WorkspaceStatusText.Text = scanning ? "采集中" : selectedRun != null ? $"{runs.Count(r => r.IsVisible)} 条曲线" : "自动保存";
     }
 
-    public async Task WorkbenchSmokeAsync(string folder)
+    // Import-only bundle check. Never discover, connect to, or start an instrument here.
+    private async Task VerifyWorkspaceAsync(string folder)
     {
         Directory.CreateDirectory(folder);
-        ModelBox.SelectedValue = "2400"; AddressBox.Text = "COM7"; SimulationBox.IsChecked = true;
-        PhotovoltaicBox.IsChecked = true; WiringBox.SelectedValue = "normal";
-        TestNameBox.Text = "Sample A · 正接";
-        StartBox.Text = "-0.05"; EndBox.Text = "0.65"; StepBox.Text = "0.01"; LimitBox.Text = "0.001"; DelayBox.Text = "1";
-        var previousCount = runs.Count;
-        if (previousCount != 0 || snapshot != null || Plot.CurveCount != 0 || ExportAllButton.IsEnabled)
-            throw new Exception("启动时载入了上次的任务或结果");
-        await Execute(ConnectAsync);
-        if (!connected || mode != "simulation") throw new Exception("工作台模拟连接失败");
-        await Execute(StartAsync); await finished!.Task.WaitAsync(TimeSpan.FromSeconds(20));
-        if (outcome != "completed" || runs.Count != previousCount + 1) throw new Exception("首条任务未加入结果表");
-        var first = selectedRun ?? throw new Exception("首条任务未选中");
-        var firstData = first.Points.ToArray();
+        if (runs.Count != 0 || snapshot != null || Plot.CurveCount != 0 || ExportAllButton.IsEnabled || StartButton.IsEnabled)
+            throw new Exception("启动时载入了上次的任务或启用了扫描");
+        await EnsureDriverAsync();
+        SettingsTabs.SelectedIndex = 1;
+        foreach (var model in new[] { "2602B", "B2902B" })
+        {
+            SelectInstrument(model, 2);
+            if (ChannelPanel.Visibility != Visibility.Visible || ChannelBox.SelectedIndex != 1 || connected || StartButton.IsEnabled)
+                throw new Exception("未连接时的型号或通道选择异常");
+        }
+        SaveWindowImage(Path.Combine(folder, "connection.png"));
+        SettingsTabs.SelectedIndex = 0;
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "tests", "fixtures");
+        var first = MeasurementCsv.Read(Path.Combine(fixtures, "pv-normal.csv"));
+        AddImportedRun(first, true);
         ExportCsv(Path.Combine(folder, "run-a.csv"));
+        ExportPhotovoltaicSummary(Path.Combine(folder, "run-a-result.csv"));
         var firstExport = File.ReadAllText(Path.Combine(folder, "run-a.csv"));
 
-        TestNameBox.Text = "Sample B · 反接"; WiringBox.SelectedValue = "reversed"; SenseBox.SelectedValue = "4wire";
-        await Execute(StartAsync); await finished!.Task.WaitAsync(TimeSpan.FromSeconds(20));
-        var second = selectedRun ?? throw new Exception("第二条任务未选中");
-        if (first.Settings.fourWire || !second.Settings.fourWire || !second.MeasuredVoltage)
-            throw new Exception("两线 / 四线测量模式记录错误");
-        if (runs.Count != previousCount + 2 || second == first || second.Analysis?.DetectedPolarity != "reversed" || first.Analysis?.DetectedPolarity != "normal")
-            throw new Exception("连续测量或接线极性记录错误");
-        if (!first.Points.SequenceEqual(firstData)) throw new Exception("新扫描修改了历史原始点");
+        WiringBox.SelectedValue = "reversed"; SenseBox.SelectedValue = "4wire";
+        var second = MeasurementCsv.Read(Path.Combine(fixtures, "pv-reversed.csv"));
+        AddImportedRun(second, true);
+        if (runs.Count != 2 || second.Analysis?.DetectedPolarity != "reversed" || first.Analysis?.DetectedPolarity != "normal")
+            throw new Exception("导入数据或接线极性记录错误");
         ExportCsv(Path.Combine(folder, "run-b.csv"));
+        ExportPhotovoltaicSummary(Path.Combine(folder, "run-b-result.csv"));
         TaskList.SelectedItem = first;
         if (Choice(SenseBox) != "4wire" || snapshot?.fourWire != false) throw new Exception("历史任务改变了下次测量模式");
-        if (snapshot?.runId != first.Settings.runId || ResultsGrid.SelectedItem != first || !connected || mode != "simulation" || Choice(WiringBox) != "reversed")
+        if (snapshot?.runId != first.Settings.runId || ResultsGrid.SelectedItem != first || connected || StartButton.IsEnabled || Choice(WiringBox) != "reversed")
             throw new Exception("任务选择污染了仪器连接或下一次扫描设置");
         ExportCsv(Path.Combine(folder, "review-a.csv"));
         if (File.ReadAllText(Path.Combine(folder, "review-a.csv")) != firstExport) throw new Exception("回看历史任务的导出发生变化");
@@ -263,29 +265,19 @@ public partial class MainWindow
         SaveWindowImage(Path.Combine(folder, "workbench-power.png"));
         PlotTabs.SelectedIndex = 0;
         AddImportedRun(MeasurementCsv.Read(Path.Combine(folder, "run-b.csv")), false);
-        if (runs.Count != previousCount + 2 || snapshot?.runId != second.Settings.runId || mode != "simulation") throw new Exception("CSV 导入或去重失败");
-
-        NewTestClick(this, new());
-        if (snapshot != null || Plot.Points.Count != 0 || runs.Count != previousCount + 2 || !connected) throw new Exception("新建测试清除了历史记录或连接");
-        DelayBox.Text = "100"; StepBox.Text = "0.001";
-        await Execute(StartAsync);
-        if (ExportAllButton.IsEnabled || ExportCheckedButton.IsEnabled) throw new Exception("扫描中不应允许导出");
-        await Task.Delay(250); await StopForExitAsync();
-        if (outcome != "cancelled" || !runOutputOff || runs.Count != previousCount + 3 || selectedRun?.Analysis?.EfficiencyPercent != null)
-            throw new Exception("工作台停止或部分任务保存失败");
-        ExportCsv(Path.Combine(folder, "cancelled.csv"));
-        if (Directory.GetFiles(HistoryDirectory, "*.csv").Length < 3) throw new Exception("自动保存未完成");
+        if (runs.Count != 2 || snapshot?.runId != second.Settings.runId || selectedRun?.Mode != second.Mode)
+            throw new Exception("CSV 导入、去重或来源记录错误");
+        if (Directory.GetFiles(HistoryDirectory, "*.csv").Length < 2) throw new Exception("自动保存未完成");
+        TaskList.SelectedItem = first;
         first.IsVisible = false;
-        var stopped = runs[0];
-        stopped.IsVisible = false;
         var single = Path.Combine(folder, "checked.csv");
         await ExportSessionToAsync(single, RunsToExport(checkedOnly: true), singleCsv: true);
-        if (MeasurementCsv.Read(single).Settings.runId != second.Settings.runId || selectedRun != stopped)
+        if (MeasurementCsv.Read(single).Settings.runId != second.Settings.runId || selectedRun != first)
             throw new Exception("单项导出误用了高亮行而非勾选项");
-        runs[1].IsVisible = false;
+        runs[0].IsVisible = false;
         if (ExportCheckedButton.IsEnabled || !ExportAllButton.IsEnabled || RunsToExport(true).Length != 0)
             throw new Exception("取消全部勾选后导出范围有误");
-        runs[1].IsVisible = stopped.IsVisible = true;
+        runs[0].IsVisible = true;
         NewTestClick(this, new());
         var archive = Path.Combine(folder, "session.zip");
         if (!ExportAllButton.IsEnabled || !ExportCheckedButton.IsEnabled) throw new Exception("新建后仍应允许导出已有任务");
@@ -296,16 +288,16 @@ public partial class MainWindow
         {
             using var summary = new StreamReader(zip.GetEntry("Results.csv")!.Open());
             var rows = summary.ReadToEnd();
-            if (zip.Entries.Count != 3 || rows.Contains(first.Name) || !rows.Contains(second.Name) || !rows.Contains(stopped.Name))
+            if (zip.Entries.Count != 2 || rows.Contains(first.Name) || !rows.Contains(second.Name))
                 throw new Exception("勾选导出未正确筛选汇总和原始数据");
         }
         await ExportSessionToAsync(archive, RunsToExport(checkedOnly: false));
-        if (!IsEnabled || !ExportAllButton.IsEnabled || !connected || selectedRun != null ||
-            runs.Count != 3 || !visible.SequenceEqual(runs.Where(r => r.IsVisible)))
+        if (!IsEnabled || !ExportAllButton.IsEnabled || connected || StartButton.IsEnabled || selectedRun != null ||
+            runs.Count != 2 || !visible.SequenceEqual(runs.Where(r => r.IsVisible)))
             throw new Exception("导出全部改变了工作区或连接状态");
         using (var zip = System.IO.Compression.ZipFile.OpenRead(archive))
         {
-            if (zip.Entries.Count != 4 || zip.GetEntry("Results.csv") == null) throw new Exception("批量导出缺少原始数据或汇总");
+            if (zip.Entries.Count != 3 || zip.GetEntry("Results.csv") == null) throw new Exception("批量导出缺少原始数据或汇总");
             foreach (var entry in zip.Entries.Where(e => e.Name.EndsWith("_PV.csv")))
             {
                 var file = Path.Combine(folder, entry.Name);
@@ -313,13 +305,12 @@ public partial class MainWindow
                 using (var output = File.Create(file)) input.CopyTo(output);
                 var saved = MeasurementCsv.Read(file);
                 var original = runs.Reverse().ElementAt(int.Parse(entry.Name[..3]) - 1);
-                if (saved.Settings != original.Settings || saved.Name != original.Name || saved.Outcome != original.Outcome ||
+                if (saved.Settings != original.Settings || saved.Mode != original.Mode || saved.Name != original.Name || saved.Outcome != original.Outcome ||
                     saved.Parameters != original.Parameters || !saved.Points.SequenceEqual(
                         original.Points.Select(p => p with { Timestamp = (long)p.Timestamp })))
                     throw new Exception("批量导出未保留各任务的原始数据与参数");
             }
         }
-        await driver!.SendAsync("disconnect"); connected = false;
-        File.WriteAllText(Path.Combine(folder, "result.txt"), "PASS: empty startup; independent runs; J-V/log/P-V; CSV import; backup; stop on exit; output OFF; ZIP round trip including hidden and partial runs.");
+        File.WriteAllText(Path.Combine(folder, "result.txt"), "PASS: offline workspace; channel catalog; J-V/log/P-V; CSV import, origins, backup and ZIP round trip; no instrument connection.");
     }
 }

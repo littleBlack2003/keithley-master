@@ -20,8 +20,8 @@ SetCompressorDictSize 8
 ShowInstDetails show
 ShowUninstDetails show
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "支持 Keithley 2400（RS-232）和 2450（VISA/USB），包含 I-V 扫描和光伏性能分析。已包含 Python、PySerial、PyVISA 和 .NET，无需联网下载组件。$\r$\n$\r$\n2400 串口连接无需 NI-VISA。2450 USB 可选择安装随包附带的 NI-VISA 离线运行时。"
-!define MUI_FINISHPAGE_TEXT "安装结束。$\r$\n$\r$\n2400：选择 RS-232 型号和 COM 端口，核对波特率及结束符。$\r$\n2450：使用 USB-B 线，将仪器语言设为 TSP；按 NI 安装器要求重启。$\r$\n$\r$\n连接真实仪器时，请关闭“模拟仪器”。"
+!define MUI_WELCOMEPAGE_TEXT "支持 Keithley 2400、2450，新增 Keithley 2600 和 Keysight B2900 系列实验性驱动，包含 I-V 扫描和光伏性能分析。已包含 Python、PySerial、PyVISA 和 .NET，无需联网下载组件。$\r$\n$\r$\n2400 串口连接无需 NI-VISA。VISA 连接可选择安装随包附带的 NI-VISA 离线运行时。"
+!define MUI_FINISHPAGE_TEXT "安装结束。$\r$\n$\r$\n2400：选择 RS-232 型号和 COM 端口，核对波特率及结束符。$\r$\n2450：使用 USB-B 线，将仪器语言设为 TSP；按 NI 安装器要求重启。$\r$\n2600 / B2900：详见 README。请独占仪器并确认通道；只核验所选通道关闭。$\r$\n$\r$\n扫描前请核对接线、量程和样品允许的电压与电流。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
@@ -42,7 +42,7 @@ Section "Keithley Master 测量软件（必需）" SECAPP
 !ifndef VERIFY_BUILD
   SetRegView 64
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "DisplayName" "Keithley Master"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "DisplayVersion" "1.4.5"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "DisplayVersion" "1.5.1"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeithleyMasterWPF" "NoModify" 1
@@ -54,7 +54,7 @@ Section "Keithley Master 测量软件（必需）" SECAPP
 !endif
 SectionEnd
 
-Section "NI-VISA 离线运行时（2450 USB 使用；2400 串口可不选）" SECNI
+Section "NI-VISA 离线运行时（VISA 连接使用；2400 串口可不选）" SECNI
 !ifndef VERIFY_BUILD
   InitPluginsDir
   SetOutPath "$PLUGINSDIR\NI-Runtime"
@@ -120,6 +120,6 @@ done:
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SECAPP} "支持 2400 RS-232 和 2450 VISA/USB，包含 I-V 扫描、实时曲线、停止和 CSV 导出。运行时已内置。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SECAPP} "支持 2400 和 2450，新增 2600、B2900 系列实验性驱动，包含 I-V 扫描、实时曲线、停止和 CSV 导出。运行时已内置。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SECNI} "包含 NI-VISA Runtime 2026 Q3、USB 支持及所有必需依赖。已有可用 VISA 驱动的电脑可取消此项。原厂许可协议由 NI 安装器显示。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END

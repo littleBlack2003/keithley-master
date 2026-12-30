@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2026 littleBlack2003
 # SPDX-License-Identifier: Apache-2.0
 
-import importlib.util
 import json
 import queue
 from pathlib import Path
@@ -10,31 +9,33 @@ import sys
 import threading
 import unittest
 from unittest.mock import patch
-import types
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'driver'))
-spec = importlib.util.spec_from_file_location('driver', ROOT / 'driver' / 'driver.py')
-driver = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(driver)
+import driver
+from fake_instruments import Fake2450
+from fake_transport import ADDRESS, TIMEOUT_ADDRESS, TransportTestCase
+
+PROTOCOL_DRIVER = str(ROOT / 'tests' / 'fake_transport.py')
 
 SETTINGS = dict(startV=-0.1, stopV=0.8, stepV=0.1, complianceI=0.1, delayMs=0, runId='test')
 
 
-class DriverTests(unittest.TestCase):
+class DriverTests(TransportTestCase):
     def test_switch_sense_per_scan_and_read_actual_voltage(self):
         for model in ('2400', '2450'):
             events = []
             engine = driver.Engine(events.append)
-            engine.connect('', True, model)
+            device = self.connect_fake(engine, model)
             for four_wire, pv in [(True, False), (False, False), (True, True), (False, True)]:
                 with self.subTest(model=model, four_wire=four_wire, pv=pv):
                     events.clear()
+                    device.photovoltaic = pv
                     settings = dict(SETTINGS, complianceI=0.001, fourWire=four_wire, photovoltaic=pv)
                     engine.scan(settings, threading.Event(), 'test')
                     self.assertIsNone(events[-1]['error'])
                     self.assertTrue(events[-1]['outputOff'])
-                    self.assertEqual(engine.instrument.four_wire, four_wire)
+                    self.assertEqual(device.four_wire, four_wire)
                     self.assertEqual(events[0]['voltageKind'], 'measured' if pv or four_wire else 'source_setpoint')
                     if four_wire and not pv:
                         self.assertTrue(events[0]['compliance'])
@@ -45,8 +46,7 @@ class DriverTests(unittest.TestCase):
         for model in ('2400', '2450'):
             events = []
             engine = driver.Engine(events.append)
-            engine.connect('', True, model)
-            instrument = engine.instrument
+            instrument = self.connect_fake(engine, model)
             query = instrument.query
             def wrong_sense(command):
                 if command == ':SYST:RSEN?' or command.startswith('print(smu.measure.sense == '): return '0'
@@ -61,7 +61,7 @@ class DriverTests(unittest.TestCase):
 
     def test_configuration_error_prevents_enabling_output(self):
         events = []
-        class BadConfiguration(driver.Simulator):
+        class BadConfiguration(Fake2450):
             problem = False
             enabled = False
             def write(self, command):
@@ -72,24 +72,26 @@ class DriverTests(unittest.TestCase):
                 if command == 'print(eventlog.getcount(eventlog.SEV_ERROR))': return '1' if self.problem else '0'
                 if command == 'print(eventlog.next(eventlog.SEV_ERROR))': return '-222\tParameter data out of range'
                 return super().query(command)
-        engine = driver.Engine(events.append); engine.instrument = BadConfiguration()
+        engine = driver.Engine(events.append)
+        device = self.connect_fake(engine, device=BadConfiguration())
         engine.scan(SETTINGS, threading.Event(), 'test')
-        self.assertFalse(engine.instrument.enabled)
+        self.assertFalse(device.enabled)
         self.assertTrue(events[-1]['outputOff'])
         self.assertIn('Parameter data out of range', events[-1]['error'])
 
     def test_nil_reading_reports_instrument_error_and_turns_output_off(self):
         events = []
-        class NilReading(driver.Simulator):
+        class NilReading(Fake2450):
             problem = False
             def query(self, command):
                 if command == 'print(smu.measure.read())': self.problem = True; return 'nil'
                 if command == 'print(eventlog.getcount(eventlog.SEV_ERROR))': return '1' if self.problem else '0'
                 if command == 'print(eventlog.next(eventlog.SEV_ERROR))': return '-111\tMeasurement failed'
                 return super().query(command)
-        engine = driver.Engine(events.append); engine.instrument = NilReading()
+        engine = driver.Engine(events.append)
+        device = self.connect_fake(engine, device=NilReading())
         engine.scan(SETTINGS, threading.Event(), 'test')
-        self.assertFalse(engine.instrument.output)
+        self.assertFalse(device.output)
         self.assertIn('Measurement failed', events[-1]['error'])
         self.assertTrue(events[-1]['outputOff'])
 
@@ -107,14 +109,14 @@ class DriverTests(unittest.TestCase):
                         'USB0::0x05E6::0x2602::789::INSTR', 'USB0::0x1234::0x2450::other::INSTR')
             def close(self): self.closed = True
         resources = Resources()
-        with patch.dict(sys.modules, {'pyvisa': types.SimpleNamespace(ResourceManager=lambda backend: resources)}):
-            found = driver.Engine.discover()
+        self.visa.ResourceManager.return_value = resources
+        found = driver.Engine.discover()
         self.assertEqual(len(found['addresses']), 2)
         self.assertTrue(found['visaReady'])
         self.assertTrue(resources.closed)
 
-    def test_live_protocol_stop_and_busy_rejection(self):
-        proc = subprocess.Popen([sys.executable, str(ROOT / 'driver' / 'driver.py')],
+    def test_live_protocol_stop_busy_rejection_and_timeout(self):
+        proc = subprocess.Popen([sys.executable, PROTOCOL_DRIVER],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, encoding='utf-8',
                                 env=__import__('os').environ | {'PYTHONIOENCODING': 'utf-8'})
@@ -132,10 +134,25 @@ class DriverTests(unittest.TestCase):
                 received.append(msg)
                 if predicate(msg): return received
         try:
-            self.assertEqual(messages.get(timeout=5)['type'], 'ready')
-            send('connect', 'connect', {'simulation': True})
+            ready = messages.get(timeout=5)
+            self.assertEqual(ready['type'], 'ready')
+            self.assertIs(ready['hardwareOnly'], True)
+            self.assertEqual(ready['protocol'], 1)
+            self.assertIs(ready['supportsFourWire'], True)
+            self.assertEqual(ready['channels'], driver.CHANNELS)
+            self.assertEqual(len(ready['channels']), 39)
+            send('connect', 'connect', dict(address=ADDRESS, model='2450', channel=1, transport='visa', serial=None))
             reply = until(lambda m: m.get('id') == 'connect')[-1]
             self.assertTrue(reply['ok'])
+            self.assertNotIn('simulation', reply['payload'])
+            for action in ('connect', 'validate', 'start'):
+                send('legacy', action, dict(SETTINGS, address=ADDRESS, simulation=True))
+                rejected = until(lambda m: m.get('id') == 'legacy')
+                self.assertEqual(len(rejected), 1)
+                self.assertFalse(rejected[0]['ok'])
+                self.assertIn('模拟', rejected[0]['error'])
+            send('validate', 'validate', SETTINGS)
+            self.assertTrue(until(lambda m: m.get('id') == 'validate')[-1]['ok'])
             send('start', 'start', dict(SETTINGS, stepV=.001, delayMs=100))
             until(lambda m: m['type'] == 'point')
             send('duplicate', 'start', SETTINGS)
@@ -149,6 +166,21 @@ class DriverTests(unittest.TestCase):
             self.assertGreater(terminal['count'], 0)
             self.assertLess(terminal['count'], 901)
             self.assertTrue(events[-1]['ok'])
+
+            # The other fake transport times out while reading with output ON.
+            send('reconnect', 'connect', dict(address=TIMEOUT_ADDRESS, model='2450'))
+            self.assertTrue(until(lambda m: m.get('id') == 'reconnect')[-1]['ok'])
+            send('retry', 'start', dict(SETTINGS, runId='timeout'))
+            events = until(lambda m: m['type'] == 'finished')
+            self.assertEqual([m['type'] for m in events], ['response', 'finished'])
+            self.assertEqual(events[-1]['count'], 0)
+            self.assertIn('VISA timeout', events[-1]['error'])
+            self.assertTrue(events[-1]['outputOff'])
+            send('after-timeout', 'stop')
+            reply = until(lambda m: m.get('id') == 'after-timeout')[-1]
+            self.assertFalse(reply['ok'])
+            self.assertIn('VISA timeout', reply['error'])
+            self.assertTrue(reply['payload']['outputOff'])
             send('shutdown', 'shutdown')
             self.assertTrue(until(lambda m: m.get('id') == 'shutdown')[-1]['ok'])
             proc.wait(timeout=5)
@@ -166,12 +198,12 @@ class DriverTests(unittest.TestCase):
     def test_complete_scan_and_off(self):
         events = []
         engine = driver.Engine(events.append)
-        engine.connect('', True)
+        device = self.connect_fake(engine)
         engine.scan(SETTINGS, threading.Event(), 'test')
         self.assertEqual(len([e for e in events if e['type'] == 'point']), 10)
         self.assertTrue(events[-1]['outputOff'])
         self.assertIsNone(events[-1]['error'])
-        self.assertFalse(engine.instrument.output)
+        self.assertFalse(device.output)
 
     def test_cancel_preserves_points_and_closes_output(self):
         cancel = threading.Event()
@@ -180,7 +212,7 @@ class DriverTests(unittest.TestCase):
             events.append(event)
             if event['type'] == 'point': cancel.set()
         engine = driver.Engine(emit)
-        engine.connect('', True)
+        self.connect_fake(engine)
         engine.scan(SETTINGS, cancel, 'test')
         self.assertEqual(events[-1]['count'], 1)
         self.assertTrue(events[-1]['cancelled'])
@@ -189,13 +221,13 @@ class DriverTests(unittest.TestCase):
     def test_query_timeout_still_closes_output(self):
         events = []
         engine = driver.Engine(events.append)
-        class TimeoutInstrument(driver.Simulator):
+        class TimeoutInstrument(Fake2450):
             def query(self, command):
                 if command == 'print(smu.measure.read())': raise TimeoutError('VISA timeout')
                 return super().query(command)
-        engine.instrument = TimeoutInstrument()
+        device = self.connect_fake(engine, device=TimeoutInstrument())
         engine.scan(SETTINGS, threading.Event(), 'test')
-        self.assertFalse(engine.instrument.output)
+        self.assertFalse(device.output)
         self.assertTrue(events[-1]['outputOff'])
         self.assertIn('VISA timeout', events[-1]['error'])
         self.assertTrue(engine.fault)
@@ -203,28 +235,31 @@ class DriverTests(unittest.TestCase):
     def test_output_off_failure_is_not_reported_as_success(self):
         events = []
         engine = driver.Engine(events.append)
-        class StuckInstrument(driver.Simulator):
+        class StuckInstrument(Fake2450):
             def query(self, command):
                 if command == 'print(smu.source.output)' and self.output: raise TimeoutError('lost link')
                 return super().query(command)
             def write(self, command):
                 if command == 'smu.source.output = smu.OFF' and self.output: raise TimeoutError('lost link')
                 super().write(command)
-        engine.instrument = StuckInstrument()
+        self.connect_fake(engine, device=StuckInstrument())
         engine.scan(SETTINGS, threading.Event(), 'test')
         self.assertFalse(events[-1]['outputOff'])
         self.assertIn('关闭输出失败', events[-1]['error'])
 
     def test_protocol_replies_and_shutdown(self):
-        commands = [dict(id='1', action='connect', payload=dict(simulation=True)),
+        commands = [dict(id='1', action='connect', payload=dict(address='COM7', model='2400', channel=1,
+                                                               transport='rs232', serial={'port': 'COM7'}, simulation=False)),
                     dict(id='2', action='shutdown')]
-        result = subprocess.run([sys.executable, str(ROOT / 'driver' / 'driver.py')],
+        result = subprocess.run([sys.executable, PROTOCOL_DRIVER],
                                 input=''.join(json.dumps(c) + '\n' for c in commands),
                                 capture_output=True, text=True, encoding='utf-8', timeout=10,
                                 env=__import__('os').environ | {'PYTHONIOENCODING': 'utf-8'})
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(replies[0]['type'], 'ready')
+        self.assertNotIn('simulation', replies[1]['payload'])
+        self.assertEqual(replies[1]['payload']['serial']['port'], 'COM7')
         self.assertEqual([r['id'] for r in replies if r['type'] == 'response'], ['1', '2'])
         self.assertTrue(all(r['ok'] for r in replies if r['type'] == 'response'))
 

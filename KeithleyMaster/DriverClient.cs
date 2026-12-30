@@ -19,6 +19,7 @@ public sealed class DriverClient : IAsyncDisposable
     public event Action<string>? Failed;
     public bool IsAlive => process is { HasExited: false };
     public bool SupportsFourWire { get; private set; }
+    public IReadOnlyDictionary<string, int> Channels { get; private set; } = new Dictionary<string, int>();
 
     public async Task LaunchAsync()
     {
@@ -26,7 +27,7 @@ public sealed class DriverClient : IAsyncDisposable
         if (!File.Exists(executable)) throw new IOException("内置驱动文件缺失，请完整解压软件压缩包后运行");
         var info = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         info.Environment["PYTHONIOENCODING"] = "utf-8";
         process = Process.Start(info) ?? throw new IOException("无法启动 Python");
         _ = ReadAsync(process);
@@ -58,7 +59,13 @@ public sealed class DriverClient : IAsyncDisposable
                 var type = message.GetProperty("type").GetString();
                 if (type == "ready")
                 {
+                    if (!message.TryGetProperty("hardwareOnly", out var hardware) || hardware.ValueKind != JsonValueKind.True)
+                    {
+                        ready.TrySetException(new IOException("驱动版本不匹配，请完整解压新版软件后再连接仪器。"));
+                        continue;
+                    }
                     SupportsFourWire = message.TryGetProperty("supportsFourWire", out var support) && support.ValueKind == JsonValueKind.True;
+                    Channels = message.GetProperty("channels").EnumerateObject().ToDictionary(m => m.Name, m => m.Value.GetInt32());
                     ready.TrySetResult();
                 }
                 else if (type == "response")

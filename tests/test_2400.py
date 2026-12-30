@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT / 'driver'))
 spec = importlib.util.spec_from_file_location('driver_2400_tests', ROOT / 'driver' / 'driver.py')
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
-from instrument_profiles import Scpi2400, Simulator2400
+from instrument_profiles import Scpi2400
+from fake_instruments import Fake2400
 from serial_transport import SerialTransport, serial_settings
 
 SETTINGS = dict(startV=-0.1, stopV=0.1, stepV=0.1, complianceI=0.001, delayMs=0, runId='2400')
@@ -26,8 +27,7 @@ class FakeWire:
     """An ASCII RS-232 device emulator, below the production serial transport."""
     def __init__(self, **kwargs):
         self.settings = kwargs
-        self.device = Simulator2400()
-        self.device.idn = 'KEITHLEY INSTRUMENTS INC.,MODEL 2400,TEST0001,C33'
+        self.device = Fake2400()
         self.responses = []
         self.writes = []
         self.opened = False
@@ -63,7 +63,8 @@ class Serial2400Tests(unittest.TestCase):
         self.wire = FakeWire()
         self.events = []
         self.env = patch.dict(os.environ, {'KEITHLEY_MASTER_LOG_DIR': self.temp.name})
-        self.module = patch.dict(sys.modules, {'serial': types.SimpleNamespace(Serial=lambda **kwargs: self.make_wire(kwargs))})
+        self.module = patch.dict(sys.modules, pyvisa=None,
+                                 serial=types.SimpleNamespace(Serial=lambda **kwargs: self.make_wire(kwargs)))
         self.env.start(); self.module.start()
 
     def tearDown(self):
@@ -77,7 +78,8 @@ class Serial2400Tests(unittest.TestCase):
 
     def connect(self):
         engine = driver.Engine(self.events.append)
-        result = engine.connect('com7', False, '2400', {'baudRate': 9600, 'terminator': 'CR'}, 'rs232')
+        result = engine.connect('com7', '2400', {'baudRate': 9600, 'terminator': 'CR'}, 'rs232')
+        self.assertNotIn('simulation', result)
         self.assertEqual(result['serial']['port'], 'COM7')
         self.assertEqual(result['model'], '2400')
         self.assertTrue(self.wire.opened)
@@ -159,7 +161,7 @@ class Serial2400Tests(unittest.TestCase):
     def test_identity_mismatch_releases_port_without_output_commands(self):
         self.wire.device.idn = 'OTHER,MODEL 2400,123,1.0'
         with self.assertRaisesRegex(RuntimeError, '所选型号'):
-            driver.Engine(self.events.append).connect('COM7', False, '2400')
+            driver.Engine(self.events.append).connect('COM7', '2400')
         self.assertFalse(self.wire.opened)
         self.assertEqual(self.wire.writes, [b'*IDN?\r'])
 

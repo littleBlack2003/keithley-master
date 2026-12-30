@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-folders = [Path(p) for p in sys.argv[1:]] or [ROOT / 'verification-pv' / f'sim-{model}' for model in ('2400', '2450')]
+folders = [Path(p) for p in sys.argv[1:]] or [ROOT / 'verification-ci']
 
 
 def read_export(path):
@@ -20,8 +20,8 @@ def read_export(path):
     return metadata, rows
 
 
-for folder in folders:
-    metadata, rows = read_export(folder / 'pv-complete.csv')
+def verify_export(path, summary_path, fixture=None):
+    metadata, rows = read_export(path)
     result = metadata['photovoltaic']['result']
     sign = metadata.get('deviceCoordinateSign', 1)
     expected_polarity = metadata['settings'].get('polarity', 'normal')
@@ -47,28 +47,34 @@ for folder in folders:
     assert math.isclose(result['PmaxWatts'], maximum, rel_tol=1e-12)
     expected_ff = 100 * maximum / abs(result['VocVoltsSigned'] * result['IscAmpsSigned'])
     assert math.isclose(result['FillFactorPercent'], expected_ff, rel_tol=1e-12)
-    with (folder / 'pv-result.csv').open(encoding='utf-8-sig', newline='') as stream:
+    with summary_path.open(encoding='utf-8-sig', newline='') as stream:
         stream.readline(); summary_meta = json.loads(stream.readline().removeprefix('# '))
         summary = {row['Parameter']: row for row in csv.DictReader(stream)}
     assert summary_meta['settings']['runId'] == metadata['settings']['runId']
     assert math.isclose(float(summary['Pmax_sampled']['Value']), maximum, rel_tol=1e-12)
     assert summary['Efficiency']['Value'] == ''
-    if metadata['mode'] == 'simulation':
-        assert len(rows) == 71
-        enriched, enriched_rows = read_export(folder / 'pv-with-efficiency.csv')
+    assert summary_meta['mode'] == metadata['mode']
+    assert 'simulatedDevicePolarity' not in metadata['settings']
+    if fixture:
+        original, original_rows = read_export(ROOT / 'tests' / 'fixtures' / fixture)
+        assert metadata['mode'] == original['mode'] == 'simulation'
+        assert metadata['settings']['runId'] == original['settings']['runId']
+        assert len(rows) == len(original_rows) == 141
+        assert math.isclose(maximum, .0015, rel_tol=1e-12)
+        for saved, source in zip(rows, original_rows):
+            for key in ('Voltage_V', 'Current_A', 'SourceVoltage_V', 'Status', 'Compliance'):
+                assert float(saved[key]) == float(source[key]), key
+    else:
+        assert metadata['mode'] == 'hardware'
+    if fixture == 'pv-normal.csv':
+        enriched, enriched_rows = read_export(path.with_name('001_PV.csv'))
+        assert enriched['mode'] == metadata['mode'] and enriched['settings'] == metadata['settings']
         params = enriched['photovoltaic']['parameters']; metrics = enriched['photovoltaic']['result']
         assert params == {'AreaCm2': .1, 'IrradianceMwCm2': 100}
         assert math.isclose(metrics['EfficiencyPercent'], 100*maximum/(.1*100/1000), rel_tol=1e-12)
         assert math.isclose(metrics['JscMaCm2'], 1000*abs(result['IscAmpsSigned'])/.1, rel_tol=1e-12)
         assert math.isclose(float(enriched_rows[0]['CurrentDensity_mA_cm2']), float(enriched_rows[0]['Current_A'])*1000/.1, rel_tol=1e-12)
-        partial, partial_rows = read_export(folder / 'pv-cancelled.csv')
-        assert partial['outcome'] == 'cancelled' and partial['outputOff'] is True
-        assert 0 < len(partial_rows) < 701
-        assert partial['photovoltaic']['result']['FillFactorPercent'] is None
-        assert partial['photovoltaic']['result']['EfficiencyPercent'] is None
-    else:
-        assert len(rows) == 141 and metadata['model'] == '2400' and metadata['address'] == 'COM7'
-        assert metadata['settings']['complianceI'] == .04
+    if metadata['model'] == '2400':
         assert result['CurrentLimited'] == any(row['Compliance'] == '1' for row in rows)
         for row in rows:
             status = int(row['Status'])
@@ -80,4 +86,12 @@ for folder in folders:
         assert math.isclose(float(rows[-1]['SourceVoltage_V']), -metadata['settings']['stopV'], abs_tol=1e-10)
         assert float(summary['Voc_signed']['Value']) < 0 and float(summary['Isc_signed']['Value']) > 0
         assert float(summary['Voc_device']['Value']) > 0 and float(summary['Isc_device']['Value']) < 0
-    print(f'PASS: {folder.name}: independent CSV, units, power sign, FF, metadata, missing-input handling' + (' and recalculation/cancellation.' if metadata['mode'] == 'simulation' else '.'))
+    print(f'PASS: {path.name}: independent CSV, units, power sign, FF, metadata, missing-input handling.')
+
+
+for folder in folders:
+    if (folder / 'run-a.csv').exists():
+        verify_export(folder / 'run-a.csv', folder / 'run-a-result.csv', 'pv-normal.csv')
+        verify_export(folder / 'run-b.csv', folder / 'run-b-result.csv', 'pv-reversed.csv')
+    else:
+        verify_export(folder / 'pv-complete.csv', folder / 'pv-result.csv')

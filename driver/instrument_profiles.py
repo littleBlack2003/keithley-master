@@ -5,25 +5,6 @@
 import math
 
 
-def simulated_solar_cell(voltage, limit):
-    """Illustrative illuminated diode, not a calibration or a device model."""
-    photocurrent, thermal_voltage, shunt = 20e-6, 0.05, 1e7
-    saturation = (photocurrent - 0.55 / shunt) / math.expm1(0.55 / thermal_voltage)
-    def current(v):
-        return saturation * math.expm1(min(80, v / thermal_voltage)) - photocurrent + v / shunt
-    requested = current(voltage)
-    limited = abs(requested) >= limit
-    if limited:
-        target = math.copysign(limit, requested)
-        lo, hi = -201.0, 201.0
-        for _ in range(100):
-            mid = (lo + hi) / 2
-            if current(mid) < target: lo = mid
-            else: hi = mid
-        voltage = (lo + hi) / 2
-    return voltage, max(-limit, min(limit, requested)), limited
-
-
 def tsp_switch(raw):
     token = raw.strip().casefold()
     if token in ('smu.off', '0', '0.0', '0.00000e+00'): return False
@@ -33,16 +14,6 @@ def tsp_switch(raw):
 
 def needs_readback(settings):
     return settings.get('photovoltaic', False) or settings.get('fourWire', False)
-
-
-def simulated_readback(device):
-    if device.photovoltaic:
-        v, i, limited = simulated_solar_cell(device.wiring_sign * device.voltage, device.limit)
-        return device.wiring_sign * v, device.wiring_sign * i, limited
-    requested = 0.02 * (device.voltage - 0.65)
-    current = max(-device.limit, min(device.limit, requested))
-    limited = abs(requested) >= device.limit
-    return (0.65 + current / 0.02 if limited else device.voltage), current, limited
 
 
 class Tsp2450:
@@ -173,47 +144,3 @@ class Scpi2400:
 
 
 PROFILES = {'2450': Tsp2450, '2400': Scpi2400}
-
-
-class Simulator2400:
-    """SCPI emulator with the same VOLT,CURR response shape as a 2400."""
-    idn = 'SIMULATION,MODEL 2400,DEMO,1.0'
-
-    def __init__(self):
-        self.output = False
-        self.voltage = 0.0
-        self.limit = 0.1
-        self.photovoltaic = False
-        self.readback = self.four_wire = False
-        self.wiring_sign = 1
-        self.commands = []
-
-    def write(self, command):
-        self.commands.append(command)
-        if command == '*RST': self.output = False; self.voltage = 0.0; self.readback = self.four_wire = False
-        elif command in (':OUTP ON', ':OUTP OFF'): self.output = command.endswith('ON')
-        elif command.startswith(':SOUR:VOLT:LEV '): self.voltage = float(command.split()[-1])
-        elif command.startswith(':SENS:CURR:PROT '): self.limit = float(command.split()[-1])
-        elif command == ':FORM:ELEM VOLT,CURR,STAT': self.readback = True
-        elif command in (':SYST:RSEN ON', ':SYST:RSEN OFF'): self.four_wire = command.endswith('ON')
-        elif command in (':ABOR', '*CLS', ':SYST:REM', ':SYST:LOC'): pass
-        elif command.startswith((':SOUR:', ':SENS:', ':SYST:RSEN ', ':ARM:', ':TRIG:', ':FORM:')): pass
-        else: raise ValueError('2400 不支持该指令：' + command)
-
-    def query(self, command):
-        self.commands.append(command)
-        if command == '*IDN?': return self.idn
-        if command == ':OUTP?': return '1' if self.output else '0'
-        if command == ':SYST:RSEN?': return '1' if self.four_wire else '0'
-        if command == ':SYST:ERR?': return '0,"No error"'
-        if command == ':READ?':
-            if not self.output: raise RuntimeError('2400 输出尚未开启')
-            if self.readback:
-                voltage, current, limited = simulated_readback(self)
-                status = (1 << 11) | (1 << 12) | ((1 << 3) if limited else 0)
-                return f'{voltage:.12e},{current:.12e},{status}'
-            current = max(-self.limit, min(self.limit, 0.02 * (self.voltage - 0.65)))
-            return f'{self.voltage:.12e},{current:.12e}'
-        raise ValueError('2400 不支持该查询：' + command)
-
-    def close(self): pass

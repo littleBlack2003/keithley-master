@@ -1,0 +1,14 @@
+{
+  "model": "2602B",
+  "channel": 2,
+  "address": "",
+  "settings": {
+    "startV": -0.05,
+    "stopV": 0.65,
+    "stepV": 0.01,
+    "complianceI": 0.001,
+    "delayMs": 100,
+    "polarity": "normal",
+    "fourWire": false
+  }
+}

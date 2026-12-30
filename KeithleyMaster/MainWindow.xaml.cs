@@ -15,18 +15,22 @@ public partial class MainWindow : Window
     private DriverClient? driver;
     private bool connected, scanning, operating, closing, allowClose;
     private ScanSettings? snapshot;
-    private string identity = "", address = "", outcome = "", mode = "";
-    private string runIdentity = "", runAddress = "", runMode = "";
+    private string identity = "", address = "", outcome = "";
+    private string runIdentity = "", runAddress = "";
     private string connectedModel = "2450", runModel = "2450";
+    private int connectedChannel = 1, runChannel = 1;
+    private string ConnectedDevice => MeasurementRun.DeviceName(connectedModel, connectedChannel);
     private SerialSettings? connectionSerial, runSerial;
     private PhotovoltaicParameters photovoltaicParameters = new();
     private PhotovoltaicResult? photovoltaicResult;
     private bool runMeasuredVoltage, runOutputOff;
     private DateTime lastAnalysisUpdate;
     private bool uiReady;
-    private string previousModel = "2450", visaAddress = "自动搜索 USB 2450", serialPort = "选择或输入 COM 端口";
+    private string previousModel = "2450";
+    private readonly Dictionary<string, string> addressesByModel = new() { ["2400"] = "选择或输入 COM 端口" };
     private TaskCompletionSource? finished;
-    private string SelectedModel => ModelBox.SelectedValue?.ToString() ?? "2450";
+    private string SelectedModel => ModelBox.SelectedValue?.ToString() ?? throw new InvalidOperationException("请选择源表型号");
+    private string DiscoverCaption => SelectedModel switch { "2400" => "刷新串口", "2450" => "搜索 USB", _ => "列出 VISA 资源" };
     private static string Choice(System.Windows.Controls.ComboBox box) => box.SelectedValue?.ToString() ?? "";
 
     public MainWindow()
@@ -36,49 +40,81 @@ public partial class MainWindow : Window
         Height = Math.Min(980, Math.Max(MinHeight, SystemParameters.WorkArea.Height - 16)); uiReady = true;
         Width = Math.Min(1440, Math.Max(MinWidth, SystemParameters.WorkArea.Width - 16));
         InitializeWorkbench(); Controls();
-        Log("系统就绪。2450 使用 TSP/VISA；2400 使用 RS-232，通信参数须与仪器一致。");
-        if ((App.SmokeFolder ?? App.UsbTestFolder ?? App.RealMeasureTestFolder ?? App.SerialSmokeFolder ?? App.SerialConnectFolder ?? App.PvTestFolder ?? App.WorkbenchTestFolder) is { } folder)
+        Log("系统就绪。请在连接设置中选择仪器和通道；扫描前请核对接线及限流。");
+        if (App.DiagnosticFolder is { } folder)
             Loaded += async (_, _) =>
             {
                 try
                 {
-                    if (App.WorkbenchTestFolder != null) await WorkbenchSmokeAsync(folder);
-                    else if (App.PvTestFolder != null) await PhotovoltaicSmokeAsync(folder);
-                    else if (App.SerialSmokeFolder != null) { ModelBox.SelectedValue = "2400"; await SmokeAsync(folder); }
+                    if (App.WorkspaceVerificationFolder != null) await VerifyWorkspaceAsync(folder);
+                    else if (App.PvTestFolder != null) await PhotovoltaicMeasureTestAsync(folder);
                     else if (App.SerialConnectFolder != null) await SerialConnectSmokeAsync(folder);
                     else if (App.RealMeasureTestFolder != null) await RealMeasureSmokeAsync(folder);
                     else if (App.UsbTestFolder != null) await UsbSmokeAsync(folder);
-                    else await SmokeAsync(folder);
                 }
                 catch (Exception ex) { Directory.CreateDirectory(folder); File.WriteAllText(Path.Combine(folder, "result.txt"), "FAIL: " + ex); }
                 finally { if (!App.KeepTestWindow) CloseUnattended(); }
             };
         else if (App.PvConfigurationPath != null)
-            Loaded += (_, _) =>
+            Loaded += async (_, _) => await Execute(async () =>
             {
-                try { LoadPhotovoltaicConfiguration(App.PvConfigurationPath); }
-                catch (Exception ex) { Log("加载测量设置失败：" + ex.Message); }
-            };
+                await EnsureDriverAsync();
+                LoadPhotovoltaicConfiguration(App.PvConfigurationPath);
+            });
         else if (App.SearchUsbOnStartup)
             Loaded += (_, _) => DiscoverClick(DiscoverButton, new RoutedEventArgs());
         else if (App.SerialStartupPort is { } port)
-            Loaded += (_, _) => { ModelBox.SelectedValue = "2400"; AddressBox.Text = port; SimulationBox.IsChecked = false; };
+            Loaded += (_, _) => { ModelBox.SelectedValue = "2400"; AddressBox.Text = port; };
+    }
+    private async void ConnectionTabSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!uiReady || e.OriginalSource != sender || SettingsTabs.SelectedIndex != 1 || operating || scanning || driver is { IsAlive: true }) return;
+        await Execute(async () =>
+        {
+            LatestText.Text = "正在加载内置驱动及型号列表…";
+            try
+            {
+                await EnsureDriverAsync();
+                LatestText.Text = ConnectionHint.Text;
+            }
+            catch (Exception ex) { LatestText.Text = ex.Message; throw; }
+        });
     }
     private void ModelChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (!uiReady) return;
-        if (previousModel == "2400") serialPort = AddressBox.Text; else visaAddress = AddressBox.Text;
-        var serial = SelectedModel == "2400";
-        previousModel = SelectedModel;
+        if (!uiReady || ModelBox.SelectedValue == null) return;
+        addressesByModel[previousModel] = AddressBox.Text;
+        var model = SelectedModel;
+        previousModel = model;
+        var serial = model == "2400";
+        var extended = model is not ("2400" or "2450");
+        var dual = driver?.Channels.GetValueOrDefault(model) == 2;
+        ChannelBox.ItemsSource = dual ? (model.StartsWith('B') ? new[] { "CH1", "CH2" } : new[] { "A · smua", "B · smub" }) : new[] { "CH1" };
+        ChannelBox.SelectedIndex = 0;
+        ChannelPanel.Visibility = dual ? Visibility.Visible : Visibility.Collapsed;
         AddressBox.ItemsSource = null;
-        AddressBox.Text = serial ? serialPort : visaAddress;
+        AddressBox.Text = addressesByModel.GetValueOrDefault(model, "");
         AddressLabel.Text = serial ? "RS-232 串口" : "VISA 地址";
-        DiscoverButton.Content = serial ? "刷新串口" : "搜索 USB";
+        DiscoverButton.Content = DiscoverCaption;
         SerialPanel.Visibility = serial ? Visibility.Visible : Visibility.Collapsed;
-        InstrumentSubtitle.Text = serial ? "2400 · RS-232" : "2450 · VISA";
+        InstrumentSubtitle.Text = serial ? "2400 · RS-232" : model + " · VISA";
+        ConnectionHint.Text = model switch
+        {
+            "2400" => "请核对串口参数，确保与仪器一致。",
+            "2450" => "2450 使用 TSP；可搜索 USB 或手动输入 VISA 地址。",
+            _ => (model.StartsWith('B') ? "Keysight SCPI" : "Keithley TSP") + " · 选择或输入 USB、GPIB 或 LAN 的 VISA 地址。资源列表不识别型号，连接时核对。"
+        };
+        ExperimentalHint.Visibility = extended ? Visibility.Visible : Visibility.Collapsed;
         StateText.Text = "未连接";
-        LatestText.Text = serial ? "核对串口参数，关闭模拟模式后连接" : "2450 设为 TSP，关闭模拟模式后连接";
+        LatestText.Text = ConnectionHint.Text;
         Controls();
+    }
+    private void SelectInstrument(string? model, int channel)
+    {
+        if (model == null || driver == null || !driver.Channels.TryGetValue(model, out var count) || channel < 1 || channel > count)
+            throw new ArgumentException($"不支持的型号或通道：{model} · {channel}");
+        ModelBox.SelectedValue = model;
+        if (count > 1) ChannelBox.SelectedIndex = channel - 1;
     }
     private void Log(string text)
     {
@@ -87,9 +123,8 @@ public partial class MainWindow : Window
     }
     private void Controls()
     {
-        ConnectButton.IsEnabled = !connected && !operating && !scanning;
+        ConnectButton.IsEnabled = DiscoverButton.IsEnabled = App.WorkspaceVerificationFolder == null && !connected && !operating && !scanning;
         DisconnectButton.IsEnabled = connected && !scanning && !operating;
-        DiscoverButton.IsEnabled = (!connected || mode == "simulation") && !scanning && !operating;
         StartButton.IsEnabled = connected && !scanning && !operating;
         StopButton.IsEnabled = scanning && !operating;
         ExportAllButton.IsEnabled = runs.Count > 0 && !scanning && !operating;
@@ -98,8 +133,8 @@ public partial class MainWindow : Window
         WiringBox.IsEnabled = !scanning && !operating;
         RecalculateButton.IsEnabled = snapshot?.photovoltaic == true && !scanning && !operating;
         SettingsPanel.IsEnabled = !scanning && !operating;
-        AddressBox.IsEnabled = SimulationBox.IsEnabled = !connected && !operating && !scanning;
-        ModelBox.IsEnabled = SerialPanel.IsEnabled = !connected && !operating && !scanning;
+        AddressBox.IsEnabled = !connected && !operating && !scanning;
+        ModelBox.IsEnabled = ChannelBox.IsEnabled = SerialPanel.IsEnabled = !connected && !operating && !scanning;
         SerialPanel.Header = $"{Choice(BaudBox)} · {Choice(DataBitsBox)}{Choice(ParityBox)}1 · {(Choice(FlowBox) == "none" ? "无流控" : "XON/XOFF")} · {Choice(TerminatorBox)}";
         PhotovoltaicVisibility();
         UpdateSweepPreview();
@@ -229,29 +264,44 @@ public partial class MainWindow : Window
                 StateText.Text = "驱动故障 · 输出状态未知";
                 Log(error); finished?.TrySetException(new IOException(error)); Controls();
             });
-            try { await client.LaunchAsync(); }
+            try
+            {
+                await client.LaunchAsync();
+                var available = ModelBox.Items.Cast<System.Windows.Controls.ComboBoxItem>().Select(item => (string)item.Tag).ToHashSet();
+                foreach (var model in client.Channels.Keys.Order(StringComparer.Ordinal))
+                {
+                    if (available.Contains(model)) continue;
+                    var label = model.StartsWith('B') ? $"Keysight {model} · SCPI" : $"Keithley {model} · TSP";
+                    var item = new System.Windows.Controls.ComboBoxItem { Tag = model, Content = label };
+                    System.Windows.Controls.TextSearch.SetText(item, model);
+                    ModelBox.Items.Add(item);
+                }
+            }
             catch { await client.DisposeAsync(); driver = null; throw; }
         }
     }
     private async Task<string[]> DiscoverAsync()
     {
-        StateText.Text = "正在搜索 USB 2450…";
-        LatestText.Text = "检查 VISA 和 USB…";
-        Log("开始搜索 USB 2450");
+        var usb2450 = SelectedModel == "2450";
+        StateText.Text = usb2450 ? "正在搜索 USB 2450…" : "正在列出 VISA 资源…";
+        LatestText.Text = "检查 VISA…";
+        Log(StateText.Text);
         await EnsureDriverAsync();
-        if (connected && mode == "simulation")
-        {
-            await driver!.SendAsync("disconnect");
-            connected = false;
-            Log("已断开模拟仪器，切换到真实 USB 仪器搜索");
-        }
-        var result = await driver!.SendAsync("discover");
+        var result = await driver!.SendAsync("discover", new { model = SelectedModel });
         var addresses = result.GetProperty("payload").GetProperty("addresses").EnumerateArray().Select(a => a.GetString()!).ToArray();
+        var current = AddressBox.Text;
         AddressBox.ItemsSource = addresses;
+        if (!usb2450)
+        {
+            AddressBox.Text = current;
+            StateText.Text = $"找到 {addresses.Length} 个 VISA 资源 · 未核对型号";
+            LatestText.Text = "请选择或输入目标地址，核对仪器和通道后连接。";
+            Log(StateText.Text);
+            return addresses;
+        }
         if (addresses.Length > 0)
         {
-            AddressBox.Text = addresses[0];
-            SimulationBox.IsChecked = false;
+            AddressBox.Text = addresses.Length == 1 ? addresses[0] : "";
             StateText.Text = $"已发现 {addresses.Length} 台 USB 2450 · 待连接";
             LatestText.Text = addresses.Length == 1 ? "已找到 2450，点击连接" : "选择目标 2450 后连接";
         }
@@ -267,10 +317,6 @@ public partial class MainWindow : Window
     {
         StateText.Text = "正在刷新串口…";
         await EnsureDriverAsync();
-        if (connected && mode == "simulation")
-        {
-            await driver!.SendAsync("disconnect"); connected = false;
-        }
         var current = AddressBox.Text;
         var result = await driver!.SendAsync("list_ports");
         var entries = result.GetProperty("payload").GetProperty("ports").EnumerateArray().ToArray();
@@ -278,45 +324,52 @@ public partial class MainWindow : Window
         AddressBox.ItemsSource = ports;
         AddressBox.Text = ports.Contains(current, StringComparer.OrdinalIgnoreCase) ? current : ports.Length == 1 ? ports[0] : "选择或输入 COM 端口";
         StateText.Text = ports.Length == 0 ? "未发现串口" : $"找到 {ports.Length} 个串口 · 待选择";
-        LatestText.Text = ports.Length == 0 ? "无串口，请检查线缆和转串口驱动" : "选择 2400 端口，关闭模拟模式后连接";
+        LatestText.Text = ports.Length == 0 ? "无串口，请检查线缆和转串口驱动" : "选择 2400 端口并核对串口参数后连接";
         foreach (var entry in entries) Log(entry.GetProperty("port").GetString() + " · " + entry.GetProperty("description").GetString());
     }
     private async void DiscoverClick(object sender, RoutedEventArgs e)
     {
-        if (operating || scanning) return;
+        if (connected || operating || scanning || App.WorkspaceVerificationFolder != null) return;
         operating = true; DiscoverButton.Content = SelectedModel == "2400" ? "刷新中…" : "搜索中…"; Controls();
         try { if (SelectedModel == "2400") await ListPortsAsync(); else await DiscoverAsync(); }
         catch (Exception ex)
         {
-            StateText.Text = SelectedModel == "2400" ? "串口刷新失败" : "USB 搜索失败";
+            StateText.Text = SelectedModel == "2400" ? "串口刷新失败" : "VISA 搜索失败";
             LatestText.Text = StateText.Text + "：" + (ex is TimeoutException ? "操作超时，请检查驱动后重试。" : ex.Message);
             Log(LatestText.Text);
         }
-        finally { operating = false; DiscoverButton.Content = SelectedModel == "2400" ? "刷新串口" : "搜索 USB"; Controls(); }
+        finally { operating = false; DiscoverButton.Content = DiscoverCaption; Controls(); }
     }
     private async Task ConnectAsync()
     {
+        if (App.WorkspaceVerificationFolder != null) throw new InvalidOperationException("离线验证禁止连接仪器");
         await EnsureDriverAsync();
-        address = AddressBox.Text.Trim(); mode = SimulationBox.IsChecked == true ? "simulation" : "hardware";
+        address = AddressBox.Text.Trim();
         var model = SelectedModel;
         SerialSettings? serial = model == "2400" ? new(address, int.Parse(Choice(BaudBox)), int.Parse(Choice(DataBitsBox)), Choice(ParityBox), 1, Choice(FlowBox), Choice(TerminatorBox)) : null;
-        if (mode == "hardware" && model == "2400" && !System.Text.RegularExpressions.Regex.IsMatch(address, "^COM[1-9][0-9]*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        if (model == "2400" && !System.Text.RegularExpressions.Regex.IsMatch(address, "^COM[1-9][0-9]*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             throw new ArgumentException("请选择或输入 2400 的串口号，例如 COM7");
-        if (mode == "hardware" && model == "2450" && (string.IsNullOrWhiteSpace(address) || address == "自动搜索 USB 2450"))
+        if (model == "2450" && (string.IsNullOrWhiteSpace(address) || address == "自动搜索 USB 2450"))
         {
             var addresses = await DiscoverAsync();
             if (addresses.Length == 0) throw new IOException("未发现 USB 2450");
             if (addresses.Length > 1) throw new IOException("发现多台 USB 2450，请从地址列表选择目标后连接");
             address = addresses[0];
         }
+        if (string.IsNullOrWhiteSpace(address)) throw new ArgumentException("请选择或输入目标仪器的 VISA 地址");
+        var channel = ChannelPanel.Visibility == Visibility.Visible ? ChannelBox.SelectedIndex + 1 : 1;
+        if (channel < 1) throw new ArgumentException("请选择测量通道");
         StateText.Text = "正在连接 " + model + "…";
-        var response = await driver!.SendAsync("connect", new { address, simulation = mode == "simulation", model, transport = model == "2400" ? "rs232" : "visa", serial });
-        identity = response.GetProperty("payload").GetProperty("idn").GetString() ?? "";
-        connectedModel = model; connectionSerial = serial;
+        var response = await driver!.SendAsync("connect", new { address, model, channel, transport = model == "2400" ? "rs232" : "visa", serial });
+        var payload = response.GetProperty("payload");
+        if (payload.GetProperty("model").GetString() != model || payload.GetProperty("channel").GetInt32() != channel)
+            throw new IOException("驱动返回的型号或通道不符，请断开并检查仪器");
+        identity = payload.GetProperty("idn").GetString() ?? "";
+        connectedModel = model; connectedChannel = channel; connectionSerial = serial;
         SerialPanel.IsExpanded = false;
-        connected = true; StateText.Text = mode == "simulation" ? model + " 模拟仪器已连接" : model + " 已连接";
-        LatestText.Text = $"{model} 已连接 · 输出关闭";
-        Log(identity);
+        connected = true; StateText.Text = ConnectedDevice + " 已连接";
+        LatestText.Text = $"{ConnectedDevice} 已连接 · 所选通道输出关闭";
+        Log(ConnectedDevice + " · " + identity);
         if (serial != null) Log($"RS-232：{address}，{serial.baudRate}，{serial.dataBits}{serial.parity}1，{serial.flowControl}，{serial.terminator}");
     }
     private async void ConnectClick(object sender, RoutedEventArgs e) => await Execute(async () =>
@@ -326,7 +379,7 @@ public partial class MainWindow : Window
     });
     private async void DisconnectClick(object sender, RoutedEventArgs e) => await Execute(async () =>
     {
-        try { await driver!.SendAsync("disconnect"); connected = false; StateText.Text = "未连接 · 输出已关闭"; Log("仪器已断开"); }
+        try { await driver!.SendAsync("disconnect"); connected = false; StateText.Text = "未连接 · 所选通道已关闭"; Log("仪器已断开"); }
         catch
         {
             connected = false; StateText.Text = "连接失效 · 输出状态未知，请重连";
@@ -343,8 +396,9 @@ public partial class MainWindow : Window
     }
     private async Task StartAsync()
     {
+        if (!connected || driver is not { IsAlive: true }) throw new InvalidOperationException("请先连接仪器");
         var candidate = new ScanSettings(Number(StartBox), Number(EndBox), Number(StepBox), Number(LimitBox), Number(DelayBox), Guid.NewGuid().ToString("N"),
-            PhotovoltaicBox.IsChecked == true, Choice(WiringBox), mode == "simulation" ? Choice(WiringBox) : null,
+            PhotovoltaicBox.IsChecked == true, Choice(WiringBox),
             fourWire: Choice(SenseBox) switch { "2wire" => false, "4wire" => true, _ => throw new ArgumentException("请选择测量模式") });
         if (candidate.fourWire && driver?.SupportsFourWire != true)
             throw new InvalidOperationException("当前驱动不支持四线法，请使用随新版软件提供的完整驱动。");
@@ -354,8 +408,14 @@ public partial class MainWindow : Window
             throw new ArgumentException("检查参数：电压 ±200 V，步长 > 0，限流 (0,1] A，延时 0–60000 ms，最多 20000 点");
         WiringPolarity.Sign(candidate.polarity);
         var parameters = candidate.photovoltaic ? ReadPhotovoltaicParameters() : new PhotovoltaicParameters();
+        if (connectedModel is not ("2400" or "2450"))
+        {
+            // Refuse unsupported limits before discarding the current plot or starting a run.
+            try { await driver!.SendAsync("validate", candidate); }
+            catch (IOException ex) { LatestText.Text = ex.Message; throw; }
+        }
         BeginWorkbenchRun(); photovoltaicParameters = parameters;
-        snapshot = candidate; runIdentity = identity; runAddress = address; runMode = mode; runModel = connectedModel; runSerial = connectionSerial;
+        snapshot = candidate; runIdentity = identity; runAddress = address; runModel = connectedModel; runChannel = connectedChannel; runSerial = connectionSerial;
         runMeasuredVoltage = candidate.photovoltaic || candidate.fourWire; runOutputOff = false; photovoltaicResult = null;
         Plot.Analysis = PowerPlot.Analysis = null;
         Plot.Points.Clear(); Plot.InvalidateVisual(); PowerPlot.InvalidateVisual(); CountText.Text = "0 点";
@@ -401,7 +461,7 @@ public partial class MainWindow : Window
             runOutputOff = off;
             outcome = error.ValueKind != JsonValueKind.Null ? "fault" : message.GetProperty("cancelled").GetBoolean() ? "cancelled" : "completed";
             if (outcome == "fault" || !off) connected = false;
-            StateText.Text = (outcome == "fault" ? "测量故障" : outcome == "cancelled" ? "已停止" : "扫描完成") + (off ? " · 输出已关闭" : " · 输出状态未知");
+            StateText.Text = (outcome == "fault" ? "测量故障" : outcome == "cancelled" ? "已停止" : "扫描完成") + (off ? " · 所选通道已关闭" : " · 输出状态未知");
             Log(StateText.Text + (error.ValueKind == JsonValueKind.Null ? "" : "：" + error.GetString()));
             UpdatePhotovoltaic();
             CaptureWorkbenchRun();
@@ -413,7 +473,7 @@ public partial class MainWindow : Window
     private object RunMetadata() => RunMetadata(selectedRun ?? throw new InvalidOperationException("未选择测量任务"));
     private static object RunMetadata(MeasurementRun run) => new
     {
-        name = run.Name, identity = run.Identity, model = run.Model, transport = run.Model == "2400" ? "rs232" : "visa", serial = run.Serial,
+        name = run.Name, identity = run.Identity, model = run.Model, channel = run.Channel, transport = run.Model == "2400" ? "rs232" : "visa", serial = run.Serial,
         address = run.Address, mode = run.Mode, outcome = run.Outcome, outputOff = run.OutputOff, settings = run.Settings,
         voltageKind = run.MeasuredVoltage ? "measured" : "source_setpoint",
         voltageSettingsCoordinates = "device", deviceCoordinateSign = run.Sign,
@@ -425,9 +485,10 @@ public partial class MainWindow : Window
     {
         writer.WriteLine("# Keithley Master WPF; schema=" + (run.Settings.photovoltaic ? "3" : "2"));
         writer.WriteLine("# " + JsonSerializer.Serialize(RunMetadata(run)));
+        var includeStatus = run.Settings.photovoltaic || run.Settings.fourWire || run.Points.Any(p => p.Status.HasValue);
         var extra = run.Settings.photovoltaic
             ? ",OutputPower_W,CurrentDensity_mA_cm2,Compliance,SourceVoltage_V,Status,DeviceVoltage_V,DeviceCurrent_A,DeviceCurrentDensity_mA_cm2"
-            : run.Settings.fourWire ? ",Compliance,SourceVoltage_V,Status" : "";
+            : includeStatus ? ",Compliance,SourceVoltage_V,Status" : "";
         writer.WriteLine("TimestampUTC,Elapsed_s,Voltage_V,Current_A" + extra);
         var first = run.Points[0].Timestamp;
         foreach (var p in run.Points)
@@ -436,7 +497,7 @@ public partial class MainWindow : Window
                 Numeric((p.Timestamp - first) / 1000), Numeric(p.Voltage), Numeric(p.Current) };
             if (run.Settings.photovoltaic) columns.AddRange([Numeric(-p.Voltage * p.Current),
                 Numeric(run.Parameters.AreaCm2 is { } area ? p.Current * 1000 / area : null)]);
-            if (run.Settings.photovoltaic || run.Settings.fourWire) columns.AddRange([
+            if (includeStatus) columns.AddRange([
                 p.Compliance is { } limited ? limited ? "1" : "0" : "", Numeric(p.SourceVoltage), p.Status?.ToString(CultureInfo.InvariantCulture) ?? ""]);
             if (run.Settings.photovoltaic) columns.AddRange([
                 Numeric(run.Sign * p.Voltage), Numeric(run.Sign * p.Current),
@@ -565,67 +626,26 @@ public partial class MainWindow : Window
         }
         finally { IsEnabled = true; Controls(); }
     }
-    public async Task SmokeAsync(string folder)
-    {
-        Directory.CreateDirectory(folder);
-        if (SelectedModel == "2400") AddressBox.Text = "COM7";
-        await Execute(ConnectAsync);
-        if (!connected) throw new Exception("模拟连接失败");
-        DelayBox.Text = "1"; StepBox.Text = "0.1";
-        await Execute(StartAsync);
-        await finished!.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        if (Plot.Points.Count != 10 || outcome != "completed") throw new Exception("扫描点数或状态错误");
-        ExportCsv(Path.Combine(folder, "complete.csv"));
-        SenseBox.SelectedValue = "4wire";
-        await Execute(StartAsync);
-        await finished!.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        if (outcome != "completed" || !runOutputOff || !runMeasuredVoltage || snapshot?.fourWire != true)
-            throw new Exception("四线 I–V 回读或关闭输出失败");
-        var fourWirePath = Path.Combine(folder, "four-wire.csv");
-        ExportCsv(fourWirePath);
-        var restored = MeasurementCsv.Read(fourWirePath);
-        if (!restored.Settings.fourWire || !restored.MeasuredVoltage || restored.Points.Any(p => p.SourceVoltage == null || p.Compliance == null))
-            throw new Exception("四线 I–V 导入丢失模式或源设定值");
-        SenseBox.SelectedValue = "2wire";
-        UpdateLayout();
-        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-        bitmap.Render(this);
-        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder(); encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
-        using (var stream = File.Create(Path.Combine(folder, "window.png"))) encoder.Save(stream);
-        DelayBox.Text = "100"; StepBox.Text = "0.001";
-        await Execute(StartAsync);
-        await Task.Delay(250);
-        await driver!.SendAsync("stop");
-        await finished!.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        if (outcome != "cancelled" || Plot.Points.Count == 0 || Plot.Points.Count >= 901) throw new Exception("停止测试失败");
-        ExportCsv(Path.Combine(folder, "cancelled.csv"));
-        await driver.SendAsync("disconnect"); connected = false;
-        File.WriteAllText(Path.Combine(folder, "result.txt"), "PASS: WPF connection, live points, complete sweep, cancellation, CSV export, disconnect.");
-    }
     public async Task UsbSmokeAsync(string folder)
     {
         Directory.CreateDirectory(folder);
-        // Exercise the actual button handler, including recovery from a simulated connection.
-        await Execute(ConnectAsync);
-        if (!connected || mode != "simulation" || !DiscoverButton.IsEnabled) throw new Exception("模拟连接后的搜索按钮不可用");
         DiscoverButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
         var timeout = DateTime.UtcNow.AddSeconds(20);
         while (operating && DateTime.UtcNow < timeout) await Task.Delay(50);
-        if (operating || !AddressBox.Text.StartsWith("USB", StringComparison.Ordinal) || SimulationBox.IsChecked != false || connected || !StateText.Text.Contains("已发现"))
+        if (operating || AddressBox.Items.Count == 0 || connected || !StateText.Text.Contains("已发现"))
             throw new Exception("真实 USB 搜索界面验证失败：" + LatestText.Text);
         UpdateLayout();
         var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
         bitmap.Render(this);
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder(); encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
         using (var stream = File.Create(Path.Combine(folder, "usb-window.png"))) encoder.Save(stream);
-        File.WriteAllText(Path.Combine(folder, "result.txt"), "PASS: actual WPF USB search button; simulator disconnected; real USB found; address populated; simulation disabled; result displayed.\n" + AddressBox.Text);
+        File.WriteAllText(Path.Combine(folder, "result.txt"), "PASS: actual WPF USB search button; real USB found without connecting.\n" + AddressBox.Text);
     }
     public async Task RealMeasureSmokeAsync(string folder)
     {
         Directory.CreateDirectory(folder);
-        SimulationBox.IsChecked = false;
         await Execute(ConnectAsync);
-        if (!connected || mode != "hardware") throw new Exception("真机连接失败");
+        if (!connected) throw new Exception("真机连接失败");
         StartBox.Text = "-0.1"; EndBox.Text = "0.8"; StepBox.Text = "0.01"; LimitBox.Text = "0.1"; DelayBox.Text = "100";
         StartButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
         var timeout = DateTime.UtcNow.AddSeconds(180);
@@ -645,11 +665,11 @@ public partial class MainWindow : Window
     public async Task SerialConnectSmokeAsync(string folder)
     {
         Directory.CreateDirectory(folder);
-        ModelBox.SelectedValue = "2400"; AddressBox.Text = "COM7"; SimulationBox.IsChecked = false;
+        ModelBox.SelectedValue = "2400"; AddressBox.Text = "COM7";
         ConnectButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
         var timeout = DateTime.UtcNow.AddSeconds(25);
         while (operating && DateTime.UtcNow < timeout) await Task.Delay(50);
-        if (operating || !connected || connectedModel != "2400" || mode != "hardware") throw new Exception("2400 真机连接失败：" + LatestText.Text);
+        if (operating || !connected || connectedModel != "2400") throw new Exception("2400 真机连接失败：" + LatestText.Text);
         UpdateLayout();
         var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
         bitmap.Render(this);
@@ -661,7 +681,9 @@ public partial class MainWindow : Window
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         var root = document.RootElement;
-        ModelBox.SelectedValue = root.GetProperty("model").GetString();
+        var settings = root.GetProperty("settings");
+        ScanSettings.RequireHardwareConfig(root);
+        SelectInstrument(root.GetProperty("model").GetString(), root.TryGetProperty("channel", out var channel) ? channel.GetInt32() : 1);
         AddressBox.Text = root.GetProperty("address").GetString();
         if (root.TryGetProperty("serial", out var serial))
         {
@@ -669,7 +691,6 @@ public partial class MainWindow : Window
             ParityBox.SelectedValue = serial.GetProperty("parity").GetString(); FlowBox.SelectedValue = serial.GetProperty("flowControl").GetString();
             TerminatorBox.SelectedValue = serial.GetProperty("terminator").GetString();
         }
-        var settings = root.GetProperty("settings");
         WiringBox.SelectedValue = settings.TryGetProperty("polarity", out var wiring) ? wiring.GetString() : "normal";
         SenseBox.SelectedValue = settings.TryGetProperty("fourWire", out var sense) && sense.GetBoolean() ? "4wire" : "2wire";
         StartBox.Text = settings.GetProperty("startV").ToString(); EndBox.Text = settings.GetProperty("stopV").ToString();
@@ -678,7 +699,7 @@ public partial class MainWindow : Window
         AreaBox.Text = IrradianceBox.Text = "";
         if (root.TryGetProperty("areaCm2", out var area) && area.ValueKind == JsonValueKind.Number) AreaBox.Text = area.ToString();
         if (root.TryGetProperty("irradianceMwCm2", out var light) && light.ValueKind == JsonValueKind.Number) IrradianceBox.Text = light.ToString();
-        PhotovoltaicBox.IsChecked = true; SimulationBox.IsChecked = false;
+        PhotovoltaicBox.IsChecked = true;
         Log("已载入光伏扫描设置；面积/光强未知时不计算效率");
     }
     private void SaveWindowImage(string path)
@@ -697,22 +718,15 @@ public partial class MainWindow : Window
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder(); encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
         using var stream = File.Create(path); encoder.Save(stream);
     }
-    public async Task PhotovoltaicSmokeAsync(string folder)
+    private async Task PhotovoltaicMeasureTestAsync(string folder)
     {
         Directory.CreateDirectory(folder);
-        var hardware = App.PvConfigurationPath != null;
-        if (hardware) LoadPhotovoltaicConfiguration(App.PvConfigurationPath!);
-        else
-        {
-            ModelBox.SelectedValue = App.PvTestModel; AddressBox.Text = "COM7"; SimulationBox.IsChecked = true;
-            PhotovoltaicBox.IsChecked = true;
-            WiringBox.SelectedValue = App.PvTestReversed ? "reversed" : "normal";
-            StartBox.Text = "-0.05"; EndBox.Text = "0.65"; StepBox.Text = "0.01"; LimitBox.Text = "0.001"; DelayBox.Text = "1";
-        }
+        await EnsureDriverAsync();
+        LoadPhotovoltaicConfiguration(App.PvConfigurationPath ?? throw new InvalidOperationException("缺少真机测量配置"));
         await Execute(ConnectAsync);
         if (!connected) throw new Exception("光伏测试连接失败");
         StartButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-        var timeout = DateTime.UtcNow.AddSeconds(hardware ? 180 : 30);
+        var timeout = DateTime.UtcNow.AddSeconds(180);
         while ((operating || scanning) && DateTime.UtcNow < timeout) await Task.Delay(50);
         if (scanning) { await driver!.SendAsync("stop"); await finished!.Task.WaitAsync(TimeSpan.FromSeconds(20)); }
         File.WriteAllText(Path.Combine(folder, "measurement-log.txt"), string.Join("\n", LogList.Items.Cast<string>()));
@@ -726,8 +740,6 @@ public partial class MainWindow : Window
             throw new Exception("光伏扫描/输出关闭验证失败：" + StateText.Text + "；点数=" + Plot.Points.Count);
         if (photovoltaicResult?.EfficiencyPercent != null || photovoltaicResult?.JscMaCm2 != null)
             throw new Exception("未知面积/光强时错误地计算了 Jsc/效率");
-        if (!hardware && (photovoltaicResult?.MppCaptured != true || photovoltaicResult?.FillFactorPercent is not > 20 or > 100))
-            throw new Exception("模拟光伏参数计算失败");
         if (photovoltaicResult?.DetectedPolarity != snapshot!.polarity || photovoltaicResult?.MppCaptured != true)
             throw new Exception("器件极性或光伏零点覆盖验证失败，请检查接线和扫描范围");
         if (snapshot.polarity == "reversed" &&
@@ -750,24 +762,8 @@ public partial class MainWindow : Window
             if (JsonSerializer.Serialize(RunMetadata()) != saved || Plot.AxisSign != -1) throw new Exception("更改下次极性污染了当前数据");
             WiringBox.SelectedValue = "reversed";
         }
-        if (!hardware)
-        {
-            AreaBox.Text = "0.1"; IrradianceBox.Text = "100";
-            RecalculateButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-            if (photovoltaicResult?.EfficiencyPercent is not > 0 || photovoltaicResult.JscMaCm2 is not > 0)
-                throw new Exception("面积和光强重算失败");
-            ExportCsv(Path.Combine(folder, "pv-with-efficiency.csv"));
-            DelayBox.Text = "100"; StepBox.Text = "0.001";
-            await Execute(StartAsync);
-            await Task.Delay(250); await driver!.SendAsync("stop"); await finished!.Task.WaitAsync(TimeSpan.FromSeconds(20));
-            if (outcome != "cancelled" || photovoltaicResult?.FillFactorPercent != null || photovoltaicResult?.EfficiencyPercent != null || !runOutputOff)
-                throw new Exception("光伏停止/部分结果验证失败");
-            ExportCsv(Path.Combine(folder, "pv-cancelled.csv"));
-            await driver.SendAsync("disconnect"); connected = false;
-        }
         Controls();
-        File.WriteAllText(Path.Combine(folder, "result.txt"), "PASS: " + (hardware ? "real " : "simulated ") + connectedModel +
-            " photovoltaic scan; " + WiringPolarity.Name(snapshot!.polarity) + "; measured V/I; compliance status; bounded crossings; sampled MPP; IV/PV plots; CSV/result export; unknown area/light handled; output OFF verified." +
-            (hardware ? "\n" + identity : " Cancellation and efficiency recalculation verified."));
+        File.WriteAllText(Path.Combine(folder, "result.txt"), "PASS: real " + ConnectedDevice +
+            " photovoltaic scan; " + WiringPolarity.Name(snapshot!.polarity) + "; measured V/I; compliance status; bounded crossings; sampled MPP; IV/PV plots; CSV/result export; unknown area/light handled; output OFF verified.\n" + identity);
     }
 }

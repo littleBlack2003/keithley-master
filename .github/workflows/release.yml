@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag with an existing draft
+        description: Tag of a matching draft (vX.Y.Z or vX.Y.Z-preview)
         type: string
         required: true
         default: v1.4.2
@@ -55,9 +55,9 @@ jobs:
           import hashlib, json, os, re, shutil, subprocess, xml.etree.ElementTree as ET, zipfile
           from pathlib import Path
           repo, tag, target, run_id = (os.environ[n] for n in ('GH_REPO','RELEASE_TAG','RELEASE_TARGET','RELEASE_RUN'))
-          assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag), 'Invalid version tag'
+          assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-preview)?', tag), 'Invalid version tag'
           assert re.fullmatch(r'[0-9a-f]{40}', target) and run_id.isdigit(), 'Invalid provenance'
-          assert ET.parse('KeithleyMaster/KeithleyMaster.csproj').findtext('.//Version') == tag[1:], 'Version mismatch'
+          assert ET.parse('KeithleyMaster/KeithleyMaster.csproj').findtext('.//Version') == tag[1:].removesuffix('-preview'), 'Version mismatch'
           def api(path):
               return json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/{path}']))
           run = api(f'actions/runs/{run_id}')
@@ -65,6 +65,7 @@ jobs:
           assert run['head_sha'] == target and run['path'] == '.github/workflows/ci.yml', 'Unexpected CI commit or workflow'
           drafts = [r for r in api('releases?per_page=100') if r['tag_name'] == tag]
           assert len(drafts) == 1 and drafts[0]['draft'] and drafts[0]['target_commitish'] == target, 'Expected matching draft release'
+          assert drafts[0]['prerelease'] == tag.endswith('-preview'), 'Draft prerelease flag does not match tag'
           assert not drafts[0]['assets'], 'Draft already has assets; inspect before retrying'
           artifacts = [a for a in api(f'actions/runs/{run_id}/artifacts')['artifacts'] if a['name'] == 'KeithleyMaster-Windows-x64' and not a['expired']]
           assert len(artifacts) == 1, 'Expected one unexpired application artifact'
@@ -110,6 +111,7 @@ jobs:
           expected = json.loads(Path('dist/verification.json').read_text())
           release = json.loads(subprocess.check_output(['gh','api',f"repos/{os.environ['GH_REPO']}/releases/{expected['release_id']}"]))
           assert release['draft'] and release['target_commitish'] == os.environ['RELEASE_TARGET']
+          assert release['tag_name'] == os.environ['RELEASE_TAG'] and release['prerelease'] == release['tag_name'].endswith('-preview')
           assets = {a['name']: a for a in release['assets']}
           assert set(assets) == {f['name'] for f in expected['files']}, 'Unexpected release assets'
           for item in expected['files']:
@@ -118,7 +120,12 @@ jobs:
           print('Both uploaded assets match their local SHA256 digests.')
           PY
       - name: Publish the verified release
-        run: gh release edit "$RELEASE_TAG" --repo "$GH_REPO" --draft=false --latest
+        run: |
+          if [[ "$RELEASE_TAG" == *-preview ]]; then
+            gh release edit "$RELEASE_TAG" --repo "$GH_REPO" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$RELEASE_TAG" --repo "$GH_REPO" --draft=false --latest
+          fi
       - name: Confirm the published version and tag
         run: |
           python - <<'PY'
@@ -127,7 +134,9 @@ jobs:
           def api(path):
               return json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/{path}']))
           release = api(f'releases/tags/{tag}')
-          assert not release['draft'] and not release['prerelease'] and len(release['assets']) == 2
+          assert not release['draft'] and release['prerelease'] == tag.endswith('-preview') and len(release['assets']) == 2
+          if release['prerelease']:
+              assert api('releases/latest')['tag_name'] != tag, 'Preview must not replace the stable release'
           reference = api(f'git/ref/tags/{tag}')['object']
           if reference['type'] == 'tag':
               reference = api('git/tags/'+reference['sha'])['object']

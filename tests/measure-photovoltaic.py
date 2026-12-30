@@ -12,13 +12,14 @@ import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'driver'))
-from driver import Engine, voltages
+from driver import Engine, require_hardware, voltages
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--config', type=Path, required=True)
 parser.add_argument('--output', type=Path, required=True)
 args = parser.parse_args()
 config = json.loads(args.config.read_text(encoding='utf-8-sig'))
+require_hardware(config)
 settings = config['settings'] | {'photovoltaic': True, 'runId': 'real-pv-debug'}
 voltages(settings)
 folder = args.output.resolve()
@@ -35,7 +36,8 @@ engine = Engine(emit)
 connection = None
 result = None
 try:
-    connection = engine.connect(config['address'], False, config['model'], config.get('serial'))
+    connection = engine.connect(config['address'], config['model'], config.get('serial'),
+                                config.get('transport'), channel=config.get('channel', 1))
     print(json.dumps(connection, ensure_ascii=False), flush=True)
     result = engine.scan(settings, threading.Event(), settings['runId'])
 finally:

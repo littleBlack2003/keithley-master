@@ -12,6 +12,23 @@ var fixtures = Path.Combine(root, "tests/fixtures");
 var normal = MeasurementCsv.Read(Path.Combine(fixtures, "pv-normal.csv"));
 var reversed = MeasurementCsv.Read(Path.Combine(fixtures, "pv-reversed.csv"));
 Assert(!normal.Settings.fourWire && !reversed.Settings.fourWire, "Legacy CSV must default to local sense"); passed++;
+Assert(normal.Mode == "simulation" && normal.Subtitle.Contains("历史模拟数据"), "Legacy data mislabeled as hardware"); passed++;
+var acquired = new MeasurementRun { Settings = normal.Settings, Points = [] };
+Assert(acquired.Mode == "hardware" && !JsonSerializer.Serialize(acquired.Settings).Contains("simulatedDevicePolarity"), "Invalid new measurement defaults"); passed++;
+foreach (var option in new[] { "{\"mode\":\"simulation\"}", "{\"simulation\":true}", "{\"address\":\"SIMULATION\"}",
+    "{\"settings\":{\"simulatedDevicePolarity\":\"normal\"}}", "{\"settings\":{\"Simulation\":true}}",
+    "{\"transport\":\"sim\"}", "{\"serial\":{\"port\":\"DEMO\"}}" })
+{
+    using var doc = JsonDocument.Parse(option);
+    bool blocked = false;
+    try { ScanSettings.RequireHardwareConfig(doc.RootElement); } catch (ArgumentException) { blocked = true; }
+    Assert(blocked, "Accepted non-hardware configuration: " + option); passed++;
+}
+foreach (var path in Directory.GetFiles(Path.Combine(root, "examples"), "pv-*.json"))
+{
+    using var doc = JsonDocument.Parse(File.ReadAllText(path));
+    ScanSettings.RequireHardwareConfig(doc.RootElement); passed++;
+}
 Assert(normal.PointCount == 141 && normal.Sign == 1 && normal.Analysis?.MppCaptured == true, "Normal synthetic data import failed"); passed++;
 Assert(reversed.PointCount == 141 && reversed.Sign == -1 && reversed.Analysis?.DetectedPolarity == "reversed", "Reverse synthetic data import failed"); passed++;
 Assert(normal.Analysis?.EfficiencyPercent == null && reversed.Analysis?.JscMaCm2 == null, "Unknown inputs were invented"); passed++;
@@ -22,10 +39,26 @@ Assert(normal.Analysis == before && normal.Parameters.AreaCm2 == null && reverse
 Near(normal.IscMilliAmpsValue, Math.Abs(normal.Analysis!.IscAmpsSigned!.Value) * 1000); passed++;
 var temp = Path.Combine(root, "verification-workbench/checks"); Directory.CreateDirectory(temp);
 var lines = File.ReadAllLines(Path.Combine(fixtures, "pv-normal.csv"));
-foreach (var kind in new[] { "header", "nan", "status", "time" })
+Assert(normal.Channel == 1 && reversed.Channel == 1, "Legacy CSV must default to the first channel"); passed++;
+var unmarked = lines.ToArray();
+unmarked[1] = unmarked[1].Replace("\"mode\":\"simulation\",", "");
+var unknown = Path.Combine(temp, "unknown.csv"); File.WriteAllLines(unknown, unmarked);
+Assert(MeasurementCsv.Read(unknown).Mode == "unknown", "Missing data source mislabeled as hardware"); passed++;
+foreach (var model in new[] { "2602B", "B2902B" })
+{
+    var copy = lines.ToArray();
+    var metadata = System.Text.Json.Nodes.JsonNode.Parse(copy[1][2..])!;
+    metadata["model"] = model; metadata["channel"] = 2;
+    copy[1] = "# " + metadata.ToJsonString();
+    var path = Path.Combine(temp, model + ".csv"); File.WriteAllLines(path, copy);
+    var imported = MeasurementCsv.Read(path);
+    Assert(imported.Model == model && imported.Channel == 2 && imported.Subtitle.StartsWith(model + (model == "2602B" ? " · B" : " · CH2")), "Channel lost in history"); passed++;
+}
+foreach (var kind in new[] { "header", "nan", "status", "time", "channel" })
 {
     var bad = lines.ToArray();
-    if (kind == "header") bad[2] = bad[2].Replace("Voltage_V", "UnknownVoltage");
+    if (kind == "channel") bad[1] = "# {\"channel\":3," + bad[1][3..];
+    else if (kind == "header") bad[2] = bad[2].Replace("Voltage_V", "UnknownVoltage");
     else
     {
         var values = bad[3].Split(',');

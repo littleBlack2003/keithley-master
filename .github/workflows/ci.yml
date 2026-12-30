@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 littleBlack2003
 # SPDX-License-Identifier: Apache-2.0
 
-name: Windows build and simulation tests
+name: Windows build and offline tests
 
 on:
   push:
@@ -49,10 +49,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build bundled application
         run: ./build.ps1
-      - name: Verify bundled simulation workflows
-        run: ./tests/verify-bundle.ps1 -VerificationFolder verification-ci
-      - name: Verify exported values independently
-        run: python tests/verify-pv-exports.py verification-ci/pv-2400 verification-ci/pv-2450 verification-ci/pv-2400-reversed verification-ci/pv-2450-reversed
+      - name: Verify bundled driver and offline workspace
+        run: |
+          ./tests/verify-bundle.ps1 -VerificationFolder verification-ci
+          python tests/verify-pv-exports.py verification-ci
       - name: Build and verify portable ZIP
         run: python tests/build-portable.py
       - name: Verify licenses and original-author attribution

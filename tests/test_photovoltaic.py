@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2026 littleBlack2003
 # SPDX-License-Identifier: Apache-2.0
 
-import importlib.util
 from pathlib import Path
 import sys
 import threading
@@ -9,9 +8,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'driver'))
-spec = importlib.util.spec_from_file_location('pv_driver_tests', ROOT / 'driver' / 'driver.py')
-driver = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(driver)
+import driver
+from fake_transport import TransportTestCase
 from instrument_profiles import Scpi2400, Tsp2450, tsp_switch
 
 SETTINGS = dict(startV=-.05, stopV=.65, stepV=.01, complianceI=.001,
@@ -23,14 +21,14 @@ class Response:
     def query(self, command): return self.raw
 
 
-class PhotovoltaicDriverTests(unittest.TestCase):
+class PhotovoltaicDriverTests(TransportTestCase):
     def test_reversed_command_sweep_and_raw_readings_for_both_models(self):
         for model in ('2400', '2450'):
             with self.subTest(model=model):
                 events = []
                 engine = driver.Engine(events.append)
-                engine.connect('COM7', True, model)
-                settings = dict(SETTINGS, polarity='reversed', simulatedDevicePolarity='reversed')
+                self.connect_fake(engine, model, photovoltaic=True, wiring_sign=-1)
+                settings = dict(SETTINGS, polarity='reversed')
                 self.assertEqual(driver.voltages(settings)[0], .05)
                 self.assertEqual(driver.voltages(settings)[-1], -.65)
                 result = engine.scan(settings, threading.Event(), 'reverse')
@@ -45,10 +43,11 @@ class PhotovoltaicDriverTests(unittest.TestCase):
                 self.assertLess(peak['voltage'], 0); self.assertGreater(peak['current'], 0)
                 self.assertGreater(-peak['voltage'] * peak['current'], 5e-6)
 
-    def test_reversed_source_is_independent_from_simulated_physical_wiring(self):
+    def test_reversed_source_is_independent_from_physical_wiring(self):
         events = []
-        engine = driver.Engine(events.append); engine.connect('COM7', True, '2400')
-        engine.scan(dict(SETTINGS, polarity='reversed', simulatedDevicePolarity='normal'), threading.Event(), 'mismatch')
+        engine = driver.Engine(events.append)
+        self.connect_fake(engine, '2400', photovoltaic=True)
+        engine.scan(dict(SETTINGS, polarity='reversed'), threading.Event(), 'mismatch')
         at_zero = next(p for p in events if p['type'] == 'point' and p['sourceVoltage'] == 0)
         self.assertLess(at_zero['current'], 0)
         self.assertTrue(events[-1]['outputOff'])
@@ -63,8 +62,9 @@ class PhotovoltaicDriverTests(unittest.TestCase):
         def emit(event):
             events.append(event)
             if event['type'] == 'point': cancel.set()
-        engine = driver.Engine(emit); engine.connect('COM7', True, '2400')
-        engine.scan(dict(SETTINGS, polarity='reversed', simulatedDevicePolarity='reversed'), cancel, 'reverse-stop')
+        engine = driver.Engine(emit)
+        self.connect_fake(engine, '2400', photovoltaic=True, wiring_sign=-1)
+        engine.scan(dict(SETTINGS, polarity='reversed'), cancel, 'reverse-stop')
         self.assertEqual(events[-1]['count'], 1)
         self.assertTrue(events[-1]['cancelled']); self.assertTrue(events[-1]['outputOff'])
         self.assertGreater(events[0]['current'], 0)
@@ -74,7 +74,7 @@ class PhotovoltaicDriverTests(unittest.TestCase):
             with self.subTest(model=model):
                 events = []
                 engine = driver.Engine(events.append)
-                engine.connect('COM7', True, model)
+                self.connect_fake(engine, model, photovoltaic=True)
                 result = engine.scan(SETTINGS, threading.Event(), 'pv')
                 self.assertIsNone(result['error'])
                 self.assertTrue(result['outputOff'])
@@ -91,7 +91,7 @@ class PhotovoltaicDriverTests(unittest.TestCase):
             with self.subTest(model=model):
                 events = []
                 engine = driver.Engine(events.append)
-                engine.connect('COM7', True, model)
+                self.connect_fake(engine, model, photovoltaic=True)
                 engine.scan(dict(SETTINGS, complianceI=5e-6), threading.Event(), 'pv')
                 points = [e for e in events if e['type'] == 'point']
                 self.assertTrue(any(p['compliance'] for p in points))
@@ -127,9 +127,9 @@ class PhotovoltaicDriverTests(unittest.TestCase):
     def test_invalid_pv_status_still_closes_output(self):
         events = []
         engine = driver.Engine(events.append)
-        engine.connect('COM7', True, '2400')
-        original = engine.instrument.query
-        engine.instrument.query = lambda c: '.25,-1e-5,nan' if c == ':READ?' else original(c)
+        device = self.connect_fake(engine, '2400', photovoltaic=True)
+        original = device.query
+        device.query = lambda c: '.25,-1e-5,nan' if c == ':READ?' else original(c)
         engine.scan(SETTINGS, threading.Event(), 'pv')
         self.assertTrue(events[-1]['outputOff'])
         self.assertIn('无效状态字', events[-1]['error'])
@@ -144,9 +144,9 @@ class PhotovoltaicDriverTests(unittest.TestCase):
     def test_tsp_bad_readback_still_closes_output(self):
         events = []
         engine = driver.Engine(events.append)
-        engine.connect('', True, '2450')
-        original = engine.instrument.query
-        engine.instrument.query = lambda c: 'nil' if c.startswith('print(defbuffer1.sourcevalues') else original(c)
+        device = self.connect_fake(engine, '2450', photovoltaic=True)
+        original = device.query
+        device.query = lambda c: 'nil' if c.startswith('print(defbuffer1.sourcevalues') else original(c)
         engine.scan(SETTINGS, threading.Event(), 'pv')
         self.assertTrue(events[-1]['outputOff'])
         self.assertIsNotNone(events[-1]['error'])
